@@ -129,12 +129,12 @@ fun LyricsModal(
     val colors = LocalAppColors.current
     val s = LocalStrings.current
     val scope = rememberCoroutineScope()
-    val defaultArtist = remember(track.id, track.artist) {
-        if (track.artist in setOf("کتابخانه شخصی", "هنرمند ناشناس", "My Library", "Unknown Artist")) "" else track.artist
+    val cleanedQuery = remember(track.id, track.title, track.artist) {
+        LyricsRepository.cleanQueryForDisplay(track.title, track.artist)
     }
 
-    var queryTitle by remember(track.id) { mutableStateOf(track.title) }
-    var queryArtist by remember(track.id) { mutableStateOf(defaultArtist) }
+    var queryTitle by remember(track.id) { mutableStateOf(cleanedQuery.title) }
+    var queryArtist by remember(track.id) { mutableStateOf(cleanedQuery.artist) }
     var results by remember(track.id) { mutableStateOf<List<LyricSearchResult>>(emptyList()) }
     var isSearching by remember(track.id) { mutableStateOf(false) }
     var searchError by remember(track.id) { mutableStateOf<String?>(null) }
@@ -215,11 +215,15 @@ fun LyricsModal(
             searchError = null
             results = emptyList()
             try {
-                val found = LyricsRepository.searchOnlineLyrics(queryTitle, queryArtist)
+                val found = LyricsRepository.searchOnlineLyrics(
+                    queryTitle = queryTitle,
+                    queryArtist = queryArtist,
+                    trackDurationSec = track.durationSec
+                )
                 if (found.isEmpty()) {
                     searchError = s.lyricsNotFoundOnline
                 } else {
-                    results = found.take(6)
+                    results = found.take(8)
                 }
             } catch (t: Throwable) {
                 searchError = t.message ?: s.lyricsOnlineError

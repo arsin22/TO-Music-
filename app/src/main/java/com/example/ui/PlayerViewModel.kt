@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.ComponentName
 import android.net.Uri
 import android.os.Bundle
+import android.os.SystemClock
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -109,6 +110,11 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     private var sleepJob: Job? = null
     private var positionPollingJob: Job? = null
     private var mediaObserverJob: Job? = null
+    private var deferredSyncJob: Job? = null
+    @Volatile
+    private var lastMediaSyncElapsedMs: Long = 0L
+    @Volatile
+    private var seekPollingHoldUntilMs: Long = 0L
 
     private val _isInitialLoading = MutableStateFlow(true)
     private val _isImporting = MutableStateFlow(false)
@@ -408,7 +414,10 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         _hasAudioPermission.value = granted
         if (granted) {
             startMediaStoreObserver()
-            refreshDeviceLibrary(quiet = wasGranted)
+            val elapsedSinceLastSync = SystemClock.elapsedRealtime() - lastMediaSyncElapsedMs
+            if (!wasGranted || elapsedSinceLastSync > 20_000L) {
+                refreshDeviceLibrary(quiet = wasGranted, deferIfLoaded = true)
+            }
         }
     }
 
@@ -416,7 +425,10 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         _hasAudioPermission.value = granted
         if (granted) {
             startMediaStoreObserver()
-            refreshDeviceLibrary(quiet = false)
+            val elapsedSinceLastSync = SystemClock.elapsedRealtime() - lastMediaSyncElapsedMs
+            if (elapsedSinceLastSync > 10_000L) {
+                refreshDeviceLibrary(quiet = false, deferIfLoaded = true)
+            }
         }
     }
 
@@ -424,7 +436,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         if (mediaObserverJob?.isActive == true) return
         mediaObserverJob = viewModelScope.launch {
             repository.observeMediaStoreChanges()
-                .debounce(700L)
+                .debounce(900L)
                 .collect {
                     if (repository.hasAudioPermission()) {
                         syncInternal(quiet = false, resetIgnored = false)
@@ -433,14 +445,22 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun refreshDeviceLibrary(quiet: Boolean = false, resetIgnored: Boolean = false) {
+    fun refreshDeviceLibrary(
+        quiet: Boolean = false,
+        resetIgnored: Boolean = false,
+        deferIfLoaded: Boolean = false
+    ) {
         if (!repository.hasAudioPermission()) {
             _hasAudioPermission.value = false
             return
         }
         _hasAudioPermission.value = true
         startMediaStoreObserver()
-        viewModelScope.launch {
+        deferredSyncJob?.cancel()
+        deferredSyncJob = viewModelScope.launch {
+            if (deferIfLoaded && uiState.value.allTracks.isNotEmpty() && !resetIgnored) {
+                delay(1200L)
+            }
             syncInternal(quiet = quiet, resetIgnored = resetIgnored)
         }
     }
@@ -449,6 +469,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         if (_isScanningDevice.value) return
         _isScanningDevice.value = true
         try {
+            lastMediaSyncElapsedMs = SystemClock.elapsedRealtime()
             val isFa = isFaNow()
             val result = repository.syncDeviceMediaStore(
                 isFa = isFa,
@@ -547,7 +568,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         positionPollingJob = viewModelScope.launch {
             while (isActive) {
                 val controller = mediaController
-                if (controller != null && controller.isPlaying) {
+                val nowMs = SystemClock.elapsedRealtime()
+                if (controller != null && controller.isPlaying && nowMs >= seekPollingHoldUntilMs) {
                     val pos = (controller.currentPosition / 1000.0).coerceAtLeast(0.0)
                     val dur = controller.duration
                     val durSec = if (dur > 0 && dur != androidx.media3.common.C.TIME_UNSET) {
@@ -756,8 +778,9 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     fun seekTo(seconds: Double) {
         val clampedSec = seconds.coerceAtLeast(0.0)
         val clampedMs = (clampedSec * 1000.0).toLong()
-        mediaController?.seekTo(clampedMs)
+        seekPollingHoldUntilMs = SystemClock.elapsedRealtime() + 450L
         _playbackProgress.value = _playbackProgress.value.copy(currentTimeSec = clampedSec)
+        mediaController?.seekTo(clampedMs)
     }
 
     fun setVolume(vol: Float) {

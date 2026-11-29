@@ -16,8 +16,12 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
@@ -61,19 +65,27 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.launch
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
@@ -256,21 +268,87 @@ fun ToMusicApp(
         }
     }
 
-    val ambientGlowColor = remember(state.activeTrack?.accentHue, colors.isDark) {
+    val targetAmbientGlow = remember(state.activeTrack?.accentHue, colors.isDark) {
         state.activeTrack?.let {
             Color.hsl(it.accentHue.toFloat(), 0.80f, if (colors.isDark) 0.45f else 0.62f)
         } ?: Indigo600
+    }
+    val ambientGlowColor by animateColorAsState(
+        targetValue = targetAmbientGlow,
+        animationSpec = tween(durationMillis = 500, easing = FastOutSlowInEasing),
+        label = "ambient_glow_color"
+    )
+
+    val scope = rememberCoroutineScope()
+    val expandProgress = remember { Animatable(if (state.isMobileSheetOpen) 1f else 0f) }
+
+    LaunchedEffect(state.isMobileSheetOpen, state.activeTrack == null) {
+        val target = if (state.isMobileSheetOpen && state.activeTrack != null) 1f else 0f
+        if (kotlin.math.abs(expandProgress.value - target) > 0.004f) {
+            expandProgress.animateTo(
+                targetValue = target,
+                animationSpec = spring(dampingRatio = 0.88f, stiffness = 360f)
+            )
+        }
     }
 
     Scaffold(
         containerColor = colors.background,
         contentWindowInsets = WindowInsets(0, 0, 0, 0)
     ) { _ ->
-        Box(
+        BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
                 .background(colors.background)
         ) {
+            val density = LocalDensity.current
+            val screenHeightPx = with(density) { maxHeight.toPx().coerceAtLeast(1f) }
+            val dragSpanPx = with(density) { (maxHeight - 72.dp).toPx().coerceAtLeast(160f) }
+
+            val collapseNestedScroll = remember(dragSpanPx) {
+                object : NestedScrollConnection {
+                    override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                        if (source == NestedScrollSource.UserInput && expandProgress.value < 0.999f) {
+                            val next = (expandProgress.value - available.y / dragSpanPx).coerceIn(0f, 1f)
+                            scope.launch { expandProgress.snapTo(next) }
+                            return Offset(0f, available.y)
+                        }
+                        return Offset.Zero
+                    }
+
+                    override fun onPostScroll(
+                        consumed: Offset,
+                        available: Offset,
+                        source: NestedScrollSource
+                    ): Offset {
+                        if (source == NestedScrollSource.UserInput && available.y > 0f) {
+                            val next = (expandProgress.value - available.y / dragSpanPx).coerceIn(0f, 1f)
+                            scope.launch { expandProgress.snapTo(next) }
+                            return Offset(0f, available.y)
+                        }
+                        return Offset.Zero
+                    }
+
+                    override suspend fun onPreFling(available: Velocity): Velocity {
+                        if (expandProgress.value < 0.999f) {
+                            val shouldExpand = when {
+                                available.y > 450f -> false
+                                available.y < -450f -> true
+                                else -> expandProgress.value > 0.72f
+                            }
+                            viewModel.setMobileSheetOpen(shouldExpand)
+                            expandProgress.animateTo(
+                                targetValue = if (shouldExpand) 1f else 0f,
+                                animationSpec = spring(dampingRatio = 0.88f, stiffness = 360f),
+                                initialVelocity = -available.y / dragSpanPx
+                            )
+                            return available
+                        }
+                        return Velocity.Zero
+                    }
+                }
+            }
+
             // Fast 120Hz radial aura layers (no GPU-blocking Modifier.blur)
             Box(
                 modifier = Modifier
@@ -302,6 +380,15 @@ fun ToMusicApp(
             Column(
                 modifier = Modifier
                     .fillMaxSize()
+                    .graphicsLayer {
+                        val p = expandProgress.value
+                        if (p > 0.001f) {
+                            val scale = 1f - 0.035f * p
+                            scaleX = scale
+                            scaleY = scale
+                            alpha = (1f - 0.38f * p).coerceIn(0.4f, 1f)
+                        }
+                    }
                     .statusBarsPadding()
             ) {
                 // Clean Native Top App Bar (Title + Search + Settings)
@@ -615,7 +702,32 @@ fun ToMusicApp(
                                     onTogglePlay = viewModel::togglePlay,
                                     onNext = { viewModel.handlePlayNext(false) },
                                     onExpand = { viewModel.setMobileSheetOpen(true) },
-                                    modifier = Modifier.align(Alignment.BottomCenter)
+                                    onDragDelta = { dy ->
+                                        val next = (expandProgress.value - dy / dragSpanPx).coerceIn(0f, 1f)
+                                        scope.launch { expandProgress.snapTo(next) }
+                                    },
+                                    onDragEnd = { vy ->
+                                        val shouldExpand = when {
+                                            vy < -420f -> true
+                                            vy > 420f -> false
+                                            else -> expandProgress.value > 0.22f
+                                        }
+                                        viewModel.setMobileSheetOpen(shouldExpand)
+                                        scope.launch {
+                                            expandProgress.animateTo(
+                                                targetValue = if (shouldExpand) 1f else 0f,
+                                                animationSpec = spring(dampingRatio = 0.88f, stiffness = 360f),
+                                                initialVelocity = -vy / dragSpanPx
+                                            )
+                                        }
+                                    },
+                                    modifier = Modifier
+                                        .align(Alignment.BottomCenter)
+                                        .graphicsLayer {
+                                            val p = expandProgress.value
+                                            alpha = (1f - p * 3.2f).coerceIn(0f, 1f)
+                                            translationY = p * 28f
+                                        }
                                 )
                             }
                         }
@@ -623,17 +735,8 @@ fun ToMusicApp(
                 }
             }
 
-            // True 100% Full-Screen Native Now Playing Overlay
-            AnimatedVisibility(
-                visible = state.isMobileSheetOpen,
-                enter = slideInVertically(
-                    animationSpec = spring(stiffness = Spring.StiffnessMediumLow)
-                ) { it } + fadeIn(),
-                exit = slideOutVertically(
-                    animationSpec = spring(stiffness = Spring.StiffnessMedium)
-                ) { it } + fadeOut(),
-                modifier = Modifier.fillMaxSize()
-            ) {
+            // True 100% Full-Screen 1:1 Interactive Draggable Now Playing Sheet
+            if (expandProgress.value > 0.002f && state.activeTrack != null) {
                 PlayerStage(
                     activeTrack = state.activeTrack,
                     isPlaying = state.isPlaying,
@@ -664,7 +767,14 @@ fun ToMusicApp(
                     onOpenEditTrack = { viewModel.openEditModal(state.activeTrack?.id) },
                     isFullScreen = true,
                     onCloseMobileSheet = { viewModel.setMobileSheetOpen(false) },
-                    modifier = Modifier.fillMaxSize()
+                    collapseNestedScroll = collapseNestedScroll,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            val p = expandProgress.value
+                            translationY = (1f - p) * screenHeightPx
+                            alpha = (p * 3.5f).coerceIn(0.22f, 1f)
+                        }
                 )
             }
 

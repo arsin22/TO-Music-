@@ -1,6 +1,12 @@
 package com.example.ui.components
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -180,6 +186,16 @@ fun TrackListPanel(
         if (jumpSignal > 0 && activeTrackId != null) {
             val idx = tracks.indexOfFirst { it.id == activeTrackId }
             if (idx >= 0) {
+                val firstVisible = listState.firstVisibleItemIndex
+                val distance = kotlin.math.abs(idx - firstVisible)
+                if (distance > 16) {
+                    val preJumpIdx = if (idx > firstVisible) {
+                        (idx - 12).coerceAtLeast(0)
+                    } else {
+                        (idx + 12).coerceAtMost(tracks.lastIndex)
+                    }
+                    listState.scrollToItem(preJumpIdx)
+                }
                 listState.animateScrollToItem(idx)
                 highlightedId = activeTrackId
                 delay(1400L)
@@ -576,10 +592,23 @@ fun TrackListPanel(
 
             HorizontalDivider(color = colors.glassBorder)
 
-            // Main Scrollable Body
+            // Main Scrollable Body with smooth 120Hz tab transitions
             Box(modifier = Modifier.weight(1f)) {
-                when {
-                    totalTrackCount == 0 -> {
+                val viewModeKey = remember(libraryTab, selectedAlbum, selectedArtist, totalTrackCount == 0) {
+                    Triple(libraryTab, selectedAlbum ?: selectedArtist, totalTrackCount == 0)
+                }
+                AnimatedContent(
+                    targetState = viewModeKey,
+                    transitionSpec = {
+                        fadeIn(tween(180, easing = FastOutSlowInEasing)) togetherWith
+                            fadeOut(tween(120))
+                    },
+                    label = "library_tab_transition"
+                ) { (tabKey, drillKey, isEmptyLib) ->
+                    val showAlbums = tabKey == LibraryTab.ALBUMS && drillKey == null
+                    val showArtists = tabKey == LibraryTab.ARTISTS && drillKey == null
+                    when {
+                        isEmptyLib -> {
                         Column(
                             modifier = Modifier
                                 .fillMaxSize()
@@ -673,7 +702,7 @@ fun TrackListPanel(
                         }
                     }
 
-                    isAlbumsOverview -> {
+                    showAlbums -> {
                         if (albumGroups.isEmpty()) {
                             EmptySearchState(
                                 message = s.noAlbumsSearch,
@@ -704,7 +733,7 @@ fun TrackListPanel(
                         }
                     }
 
-                    isArtistsOverview -> {
+                    showArtists -> {
                         if (artistGroups.isEmpty()) {
                             EmptySearchState(
                                 message = s.noArtistsSearch,
@@ -820,6 +849,7 @@ fun TrackListPanel(
                         }
                     }
                 }
+            }
 
                 // Desktop/Tablet floating Jump-to-Active pill
                 if (showDesktopJumpButton && activeTrackId != null && !isSelectionMode) {
@@ -1169,13 +1199,23 @@ private fun TrackRowItem(
     }
     val hasPill = isHighlighted || isSelected || isActive
     val rowShape = remember { RoundedCornerShape(16.dp) }
+    val subtitle = remember(track.id, track.artist, track.album) {
+        if (track.album.isNotBlank()) "${track.artist} · ${track.album}" else track.artist
+    }
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = 64.dp)
-            .clip(rowShape)
-            .then(if (hasPill) Modifier.background(bgColor) else Modifier)
+            .then(
+                if (hasPill) {
+                    Modifier
+                        .clip(rowShape)
+                        .background(bgColor)
+                } else {
+                    Modifier
+                }
+            )
             .combinedClickable(
                 onClick = onClick,
                 onLongClick = onLongClick
@@ -1218,10 +1258,7 @@ private fun TrackRowItem(
                 )
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(
-                    text = buildString {
-                        append(track.artist)
-                        if (track.album.isNotBlank()) append(" · ${track.album}")
-                    },
+                    text = subtitle,
                     fontSize = 11.sp,
                     color = colors.textMuted,
                     maxLines = 1,
