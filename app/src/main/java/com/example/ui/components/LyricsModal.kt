@@ -75,15 +75,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -105,11 +101,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.max
-import kotlin.math.min
 import kotlin.math.round
 
 private val rtlRegex = Regex("""[\u0600-\u06FF]""")
-private val whitespaceSplitRegex = Regex("""\s+""")
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -149,117 +143,45 @@ fun LyricsModal(
     var syncOffsetSec by remember(track.id) { mutableDoubleStateOf(0.0) }
 
     // 60fps time interpolation anchored to ExoPlayer position + live vocal-band energy (300Hz-3.4kHz)
-    var anchorAudioSec by remember { mutableDoubleStateOf(currentTimeSec) }
-    var anchorSystemNanos by remember { mutableLongStateOf(System.nanoTime()) }
-    var smoothTimeSec by remember { mutableDoubleStateOf(currentTimeSec) }
-    var vocalEnergy by remember { mutableFloatStateOf(0f) }
-    var vocalLineProgress by remember(track.id) { mutableFloatStateOf(0f) }
+    var anchorAudioSec by remember(track.id) { mutableDoubleStateOf(currentTimeSec) }
+    var anchorSystemNanos by remember(track.id) { mutableLongStateOf(System.nanoTime()) }
+    var smoothTimeSec by remember(track.id) { mutableDoubleStateOf(currentTimeSec) }
+    var vocalEnergy by remember(track.id) { mutableFloatStateOf(0f) }
 
     val syncedLines = remember(track.syncedLyrics) {
         track.syncedLyrics?.let { LyricsRepository.parseLrcLines(it) }.orEmpty()
     }
 
-    LaunchedEffect(currentTimeSec) {
+    LaunchedEffect(track.id, currentTimeSec) {
         anchorAudioSec = currentTimeSec
         anchorSystemNanos = System.nanoTime()
         if (!isPlaying) {
             smoothTimeSec = currentTimeSec
-            val eff = max(0.0, currentTimeSec + syncOffsetSec)
-            var idx = -1
-            for (i in syncedLines.indices) {
-                if (syncedLines[i].timeSec <= eff + 0.04) idx = i else break
-            }
-            vocalLineProgress = if (idx >= 0) {
-                val line = syncedLines[idx]
-                val nextTime = syncedLines.getOrNull(idx + 1)?.timeSec ?: (line.timeSec + 5.0)
-                val rawGap = max(0.8, nextTime - line.timeSec)
-                val wordsCount = line.text.trim().split(whitespaceSplitRegex).count { it.isNotEmpty() }.coerceAtLeast(1)
-                val baseSingSec = max(1.5, min(rawGap * 0.84, max(wordsCount * 0.46, line.text.length * 0.074) + 0.35))
-                ((eff - line.timeSec) / baseSingSec).coerceIn(0.0, 1.0).toFloat()
-            } else {
-                0f
-            }
         }
     }
 
-    LaunchedEffect(isPlaying, playbackRate, syncedLines, syncOffsetSec) {
+    LaunchedEffect(track.id, isPlaying, playbackRate) {
         if (!isPlaying) {
             smoothTimeSec = anchorAudioSec
             vocalEnergy = 0f
             return@LaunchedEffect
         }
         var lastVocalSampleNanos = 0L
-        var lastFrameNanos = 0L
-        var lastTrackedIdx = -1
-        var lastTrackedEffTime = -1.0
-
         while (true) {
             withFrameNanos { nowNanos ->
                 val elapsedAnchorSec = ((nowNanos - anchorSystemNanos) / 1_000_000_000.0)
-                    .coerceIn(0.0, 0.35)
-                val curSmooth = anchorAudioSec + elapsedAnchorSec * playbackRate
-                smoothTimeSec = curSmooth
+                    .coerceIn(0.0, 0.45)
+                smoothTimeSec = anchorAudioSec + elapsedAnchorSec * playbackRate
 
-                if (nowNanos - lastVocalSampleNanos >= 28_000_000L) {
+                if (nowNanos - lastVocalSampleNanos >= 32_000_000L) {
                     lastVocalSampleNanos = nowNanos
                     val rawVocal = AudioSpectrumHolder.readVocalEnergy()
                     vocalEnergy = if (rawVocal >= vocalEnergy) {
-                        vocalEnergy * 0.30f + rawVocal * 0.70f
+                        vocalEnergy * 0.35f + rawVocal * 0.65f
                     } else {
-                        vocalEnergy * 0.76f + rawVocal * 0.24f
+                        vocalEnergy * 0.78f + rawVocal * 0.22f
                     }
                 }
-
-                if (syncedLines.isNotEmpty()) {
-                    val curEff = max(0.0, curSmooth + syncOffsetSec)
-                    var curIdx = -1
-                    for (i in syncedLines.indices) {
-                        if (syncedLines[i].timeSec <= curEff + 0.04) curIdx = i else break
-                    }
-
-                    if (curIdx < 0) {
-                        vocalLineProgress = 0f
-                        lastTrackedIdx = -1
-                    } else {
-                        val line = syncedLines[curIdx]
-                        if (line.wordTimings.isEmpty()) {
-                            val nextTime = syncedLines.getOrNull(curIdx + 1)?.timeSec ?: (line.timeSec + 5.0)
-                            val rawGap = max(0.8, nextTime - line.timeSec)
-                            val wordsCount = line.text.trim().split(whitespaceSplitRegex).count { it.isNotEmpty() }.coerceAtLeast(1)
-                            val baseSingSec = max(
-                                1.5,
-                                min(rawGap * 0.84, max(wordsCount * 0.46, line.text.length * 0.074) + 0.35)
-                            )
-                            val elapsedLine = max(0.0, curEff - line.timeSec)
-
-                            if (curIdx != lastTrackedIdx || abs(curEff - lastTrackedEffTime) > 0.65) {
-                                vocalLineProgress = (elapsedLine / baseSingSec).coerceIn(0.0, 0.90).toFloat()
-                            } else if (lastFrameNanos > 0L) {
-                                val dtSec = ((nowNanos - lastFrameNanos) / 1_000_000_000.0).coerceIn(0.0, 0.08)
-                                val v = vocalEnergy.coerceIn(0f, 1f)
-                                val vocalSpeed = if (v > 0.12f) (0.72f + v * 1.15f) else 0.05f
-                                var nextProg = vocalLineProgress + ((dtSec * playbackRate * vocalSpeed) / baseSingSec).toFloat()
-
-                                // Tail catch-up guarantee in the final 22% of the line gap
-                                if (elapsedLine > rawGap * 0.78) {
-                                    val catchUpFloor = ((elapsedLine - rawGap * 0.78) / max(0.25, rawGap * 0.18))
-                                        .coerceIn(0.0, 1.0)
-                                        .toFloat()
-                                    if (nextProg < catchUpFloor) {
-                                        nextProg += (catchUpFloor - nextProg) * 0.25f
-                                    }
-                                }
-                                vocalLineProgress = nextProg.coerceIn(0f, 1f)
-                            }
-                            lastTrackedIdx = curIdx
-                            lastTrackedEffTime = curEff
-                        } else {
-                            lastTrackedIdx = curIdx
-                            lastTrackedEffTime = curEff
-                        }
-                    }
-                }
-                lastFrameNanos = nowNanos
             }
         }
     }
@@ -764,10 +686,7 @@ fun LyricsModal(
                                     val isCurrent = idx == activeLineIndex
                                     SyncedLyricLineItem(
                                         line = line,
-                                        nextLineTimeSec = syncedLines.getOrNull(idx + 1)?.timeSec,
-                                        effectiveTime = if (isCurrent && line.wordTimings.isNotEmpty()) effectiveTime else 0.0,
                                         vocalEnergy = if (isCurrent) vocalEnergy else 0f,
-                                        vocalLineProgress = if (isCurrent && line.wordTimings.isEmpty()) vocalLineProgress else 0f,
                                         isCurrent = isCurrent,
                                         isPast = activeLineIndex >= 0 && idx < activeLineIndex,
                                         distance = if (activeLineIndex >= 0) abs(idx - activeLineIndex) else 0,
@@ -971,10 +890,7 @@ fun LyricsModal(
 @Composable
 private fun SyncedLyricLineItem(
     line: SyncedLyricLine,
-    nextLineTimeSec: Double?,
-    effectiveTime: Double,
     vocalEnergy: Float,
-    vocalLineProgress: Float,
     isCurrent: Boolean,
     isPast: Boolean,
     distance: Int,
@@ -986,9 +902,6 @@ private fun SyncedLyricLineItem(
     val colors = LocalAppColors.current
     val lineRtl = remember(line.text) { rtlRegex.containsMatchIn(line.text) }
     val lineDir = if (lineRtl) LayoutDirection.Rtl else LayoutDirection.Ltr
-    val words = remember(line.text) {
-        line.text.trim().split(whitespaceSplitRegex).filter { it.isNotEmpty() }
-    }
 
     val targetAlpha = when {
         !hasActiveLine -> 0.72f
@@ -1009,17 +922,8 @@ private fun SyncedLyricLineItem(
         label = "lyric_alpha"
     )
 
-    val rawGap = nextLineTimeSec?.let { it - line.timeSec } ?: 4.5
-    val activeSingWindow = max(
-        0.55,
-        min(rawGap * 0.90, max(1.3, line.text.length * 0.062 + 0.45))
-    )
-
-    val dimColor = colors.lyricDim
-    val peakColor = colors.lyricPeak
-    val midColor = accentBright
     val vocalNorm = vocalEnergy.coerceIn(0f, 1f)
-    val borderAlpha = if (isCurrent) (0.34f + vocalNorm * 0.44f) else 0f
+    val borderAlpha = if (isCurrent) (0.36f + vocalNorm * 0.42f) else 0f
 
     CompositionLocalProvider(LocalLayoutDirection provides lineDir) {
         Row(
@@ -1048,92 +952,22 @@ private fun SyncedLyricLineItem(
                         .background(
                             Brush.verticalGradient(
                                 listOf(
-                                    accentBright.copy(alpha = 0.70f + vocalNorm * 0.30f),
-                                    accentColor.copy(alpha = 0.65f + vocalNorm * 0.35f)
+                                    accentBright.copy(alpha = 0.72f + vocalNorm * 0.28f),
+                                    accentColor.copy(alpha = 0.68f + vocalNorm * 0.32f)
                                 )
                             )
                         )
                 )
             }
 
-            if (isCurrent && line.wordTimings.isNotEmpty()) {
-                // True word-level karaoke timings (<mm:ss.xx>) present in LRC
-                val annotated = buildAnnotatedString {
-                    line.wordTimings.forEachIndexed { wIdx, wt ->
-                        val nextWordStart = line.wordTimings.getOrNull(wIdx + 1)?.timeSec
-                            ?: (line.timeSec + activeSingWindow)
-                        val wordDur = max(0.18, nextWordStart - wt.timeSec)
-                        val wordProg = ((effectiveTime - wt.timeSec) / wordDur).coerceIn(0.0, 1.0).toFloat()
-                        val color = if (wordProg < 0.45f) {
-                            lerp(dimColor, midColor, wordProg / 0.45f)
-                        } else {
-                            lerp(midColor, peakColor, (wordProg - 0.45f) / 0.55f)
-                        }
-                        withStyle(
-                            SpanStyle(
-                                color = color,
-                                fontWeight = if (wordProg >= 0.45f) FontWeight.ExtraBold else FontWeight.SemiBold
-                            )
-                        ) {
-                            append(wt.text)
-                        }
-                        if (wIdx < line.wordTimings.lastIndex) append(" ")
-                    }
-                }
-                Text(
-                    text = annotated,
-                    fontSize = 20.sp,
-                    lineHeight = 31.sp,
-                    modifier = Modifier.weight(1f)
-                )
-            } else if (isCurrent && words.isNotEmpty()) {
-                // Standard LRC: vocal-gated gradual word-by-word illumination (300Hz-3.4kHz aware)
-                val wordCount = words.size.coerceAtLeast(1)
-                val cursor = vocalLineProgress.coerceIn(0f, 1f) * (wordCount + 0.35f)
-                val annotated = buildAnnotatedString {
-                    words.forEachIndexed { wIdx, word ->
-                        val wordProg = ((cursor - wIdx) / 0.92f).coerceIn(0f, 1f)
-                        val color = if (wordProg < 0.45f) {
-                            lerp(dimColor, midColor, wordProg / 0.45f)
-                        } else {
-                            lerp(midColor, peakColor, (wordProg - 0.45f) / 0.55f)
-                        }
-                        withStyle(
-                            SpanStyle(
-                                color = color,
-                                fontWeight = if (wordProg >= 0.45f) FontWeight.ExtraBold else FontWeight.SemiBold
-                            )
-                        ) {
-                            append(word)
-                        }
-                        if (wIdx < words.lastIndex) append(" ")
-                    }
-                }
-                Text(
-                    text = annotated,
-                    fontSize = 20.sp,
-                    lineHeight = 31.sp,
-                    modifier = Modifier.weight(1f)
-                )
-            } else if (isCurrent) {
-                Text(
-                    text = line.text,
-                    fontSize = 20.sp,
-                    fontWeight = FontWeight.Bold,
-                    lineHeight = 31.sp,
-                    color = peakColor,
-                    modifier = Modifier.weight(1f)
-                )
-            } else {
-                Text(
-                    text = line.text,
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    lineHeight = 26.sp,
-                    color = colors.textSecondary,
-                    modifier = Modifier.weight(1f)
-                )
-            }
+            Text(
+                text = line.text,
+                fontSize = if (isCurrent) 20.sp else 16.sp,
+                fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.SemiBold,
+                lineHeight = if (isCurrent) 31.sp else 26.sp,
+                color = if (isCurrent) colors.lyricPeak else colors.textSecondary,
+                modifier = Modifier.weight(1f)
+            )
 
             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                 Text(

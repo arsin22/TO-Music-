@@ -21,7 +21,7 @@
 -keep class com.example.data.model.TrackEntity { *; }
 
 # Keep Service and AppWidgetProvider entry points referenced in AndroidManifest.xml
--keep class com.example.audio.PlaybackService { *; }
+-keep class com.example.audio.** { *; }
 -keep class com.example.widget.ToMusicWidgetProvider { *; }
 -keep class com.example.ToMusicApplication { *; }
 -keep class com.example.MainActivity { *; }

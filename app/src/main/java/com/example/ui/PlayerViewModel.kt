@@ -106,6 +106,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     private var controllerFuture: ListenableFuture<MediaController>? = null
     private var mediaController: MediaController? = null
+    private val pendingControllerActions = mutableListOf<(MediaController) -> Unit>()
+    private var isConnectingController: Boolean = false
 
     private var noticeJob: Job? = null
     private var sleepJob: Job? = null
@@ -540,12 +542,29 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     private fun connectMediaController() {
+        if (isConnectingController) return
+        val existing = mediaController
+        if (existing != null && existing.isConnected) return
+
         val context = getApplication<Application>()
+        isConnectingController = true
+        controllerFuture?.let { MediaController.releaseFuture(it) }
         val token = SessionToken(context, ComponentName(context, PlaybackService::class.java))
-        val future = MediaController.Builder(context, token).buildAsync()
+        val future = MediaController.Builder(context, token)
+            .setListener(object : MediaController.Listener {
+                override fun onDisconnected(controller: MediaController) {
+                    if (mediaController === controller) {
+                        mediaController = null
+                    }
+                    _isPlaying.value = false
+                    stopPositionPolling()
+                }
+            })
+            .buildAsync()
         controllerFuture = future
 
         future.addListener({
+            isConnectingController = false
             runCatching {
                 val controller = future.get()
                 mediaController = controller
@@ -557,7 +576,17 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 controller.addListener(object : Player.Listener {
                     override fun onIsPlayingChanged(isPlaying: Boolean) {
                         _isPlaying.value = isPlaying
-                        if (isPlaying) startPositionPolling() else stopPositionPolling()
+                        if (isPlaying) startPositionPolling() else if (!controller.playWhenReady) stopPositionPolling()
+                    }
+
+                    override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                        if (!playWhenReady) {
+                            _isPlaying.value = false
+                            stopPositionPolling()
+                        } else if (controller.playbackState == Player.STATE_READY || controller.isPlaying) {
+                            _isPlaying.value = true
+                            startPositionPolling()
+                        }
                     }
 
                     override fun onPlaybackStateChanged(playbackState: Int) {
@@ -568,6 +597,15 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                                     durationSec = durMs / 1000.0
                                 )
                             }
+                            if (controller.playWhenReady) {
+                                _isPlaying.value = true
+                                startPositionPolling()
+                            }
+                        } else if (playbackState == Player.STATE_IDLE || playbackState == Player.STATE_ENDED) {
+                            if (!controller.playWhenReady) {
+                                _isPlaying.value = false
+                                stopPositionPolling()
+                            }
                         }
                     }
 
@@ -577,12 +615,30 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                         }
                     }
                 })
+
+                val queued = pendingControllerActions.toList()
+                pendingControllerActions.clear()
+                queued.forEach { it(controller) }
+            }.onFailure {
+                pendingControllerActions.clear()
             }
         }, ContextCompat.getMainExecutor(context))
     }
 
+    private fun withConnectedController(action: (MediaController) -> Unit) {
+        val controller = mediaController
+        if (controller != null && controller.isConnected) {
+            action(controller)
+        } else {
+            mediaController = null
+            pendingControllerActions.add(action)
+            connectMediaController()
+        }
+    }
+
     private fun syncControllerState(controller: MediaController) {
-        _isPlaying.value = controller.isPlaying
+        val activeNow = controller.isPlaying || (controller.playWhenReady && controller.playbackState == Player.STATE_READY)
+        _isPlaying.value = activeNow
         controller.currentMediaItem?.mediaId?.takeIf { it.isNotEmpty() }?.let {
             _activeTrackId.value = it
         }
@@ -596,7 +652,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             currentTimeSec = (controller.currentPosition / 1000.0).coerceAtLeast(0.0),
             durationSec = resolvedDur
         )
-        if (controller.isPlaying) {
+        if (activeNow || controller.playWhenReady) {
             startPositionPolling()
         }
     }
@@ -607,8 +663,10 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             while (isActive) {
                 val controller = mediaController
                 val nowMs = SystemClock.elapsedRealtime()
-                if (controller != null && controller.isPlaying && nowMs >= seekPollingHoldUntilMs) {
-                    val pos = (controller.currentPosition / 1000.0).coerceAtLeast(0.0)
+                val activelyPlaying = controller != null && controller.isConnected &&
+                    (controller.isPlaying || (controller.playWhenReady && controller.playbackState == Player.STATE_READY))
+                if (activelyPlaying && nowMs >= seekPollingHoldUntilMs) {
+                    val pos = (controller!!.currentPosition / 1000.0).coerceAtLeast(0.0)
                     val dur = controller.duration
                     val durSec = if (dur > 0 && dur != androidx.media3.common.C.TIME_UNSET) {
                         dur / 1000.0
@@ -616,6 +674,9 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                         _playbackProgress.value.durationSec
                     }
                     _playbackProgress.value = PlaybackProgress(pos, durSec)
+                    if (!_isPlaying.value) {
+                        _isPlaying.value = true
+                    }
                 }
                 val fastPoll = _showLyricsModal.value || _isMobileSheetOpen.value
                 delay(if (fastPoll) 100L else 240L)
@@ -667,14 +728,6 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         _activeTrackId.value = track.id
         _playbackProgress.value = PlaybackProgress(0.0, track.durationSec)
 
-        val controller = mediaController ?: run {
-            showNotice(
-                if (isFaNow()) "پخش‌کننده در حال آماده‌سازی است؛ لحظه‌ای دیگر تلاش کنید."
-                else "Player is getting ready, please try again."
-            )
-            return
-        }
-
         val artworkUri: Uri? = track.coverFilePath?.let { path ->
             when {
                 path.startsWith("content://") || path.startsWith("file://") -> Uri.parse(path)
@@ -695,23 +748,26 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             .setMediaMetadata(metadata)
             .build()
 
-        controller.setMediaItem(item)
-        controller.volume = _volume.value
-        controller.setPlaybackSpeed(_playbackRate.value)
-        controller.prepare()
-        if (shouldPlay) {
-            controller.play()
-            _isPlaying.value = true
-            startPositionPolling()
+        withConnectedController { controller ->
+            controller.setMediaItem(item)
+            controller.volume = _volume.value
+            controller.setPlaybackSpeed(_playbackRate.value)
+            controller.prepare()
+            if (shouldPlay) {
+                controller.play()
+                _isPlaying.value = true
+                startPositionPolling()
 
-            val playedAt = System.currentTimeMillis()
-            val nextCount = track.playCount + 1
-            viewModelScope.launch {
-                repository.recordPlayback(track.id, playedAt, nextCount)
+                val playedAt = System.currentTimeMillis()
+                val nextCount = track.playCount + 1
+                viewModelScope.launch {
+                    repository.recordPlayback(track.id, playedAt, nextCount)
+                }
+            } else {
+                controller.pause()
+                _isPlaying.value = false
+                stopPositionPolling()
             }
-        } else {
-            controller.pause()
-            _isPlaying.value = false
         }
     }
 
@@ -724,17 +780,24 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             return
         }
 
-        val controller = mediaController ?: return
-        if (controller.currentMediaItem == null || controller.currentMediaItem?.mediaId != active.id) {
+        val existing = mediaController
+        if (existing == null || !existing.isConnected) {
             loadAndPlayTrack(active, true)
             return
         }
 
-        if (controller.isPlaying) {
-            controller.pause()
+        if (existing.currentMediaItem == null || existing.currentMediaItem?.mediaId != active.id) {
+            loadAndPlayTrack(active, true)
+            return
+        }
+
+        val shouldPause = existing.isPlaying || existing.playWhenReady || _isPlaying.value
+        if (shouldPause) {
+            existing.pause()
             _isPlaying.value = false
+            stopPositionPolling()
         } else {
-            controller.play()
+            existing.play()
             _isPlaying.value = true
             startPositionPolling()
         }
