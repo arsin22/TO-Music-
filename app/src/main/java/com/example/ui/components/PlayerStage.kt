@@ -428,6 +428,7 @@ fun PlayerStage(
         Box(
             contentAlignment = Alignment.Center,
             modifier = Modifier
+                .size(296.dp)
                 .pointerInput(activeTrack.id) {
                     detectHorizontalDragGestures(
                         onDragStart = { dragAccum = 0f },
@@ -443,7 +444,7 @@ fun PlayerStage(
             if (glowPresence > 0.01f) {
                 Box(
                     modifier = Modifier
-                        .size(296.dp)
+                        .fillMaxSize()
                         .graphicsLayer {
                             alpha = glowPulse * glowPresence
                             val haloScale = 0.92f + 0.08f * glowPresence

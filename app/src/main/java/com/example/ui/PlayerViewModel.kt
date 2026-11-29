@@ -29,6 +29,7 @@ import com.example.data.model.SortMode
 import com.example.data.model.TrackEntity
 import com.example.data.repository.MusicRepository
 import com.example.ui.theme.resolveIsPersian
+import com.example.widget.ToMusicWidgetProvider
 import com.google.common.util.concurrent.ListenableFuture
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
@@ -283,11 +284,25 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     ) { tracks, playback, filter, meta ->
         val isFa = resolveIsPersian(meta.appLanguage)
         val filtered = filterAndSortTracks(tracks, filter, isFa)
-        val albums = buildAlbumGroups(tracks, filter.searchQuery, isFa)
-        val artists = buildArtistGroups(tracks, filter.searchQuery, isFa)
+        val albums = if (filter.libraryTab == LibraryTab.ALBUMS) {
+            buildAlbumGroups(tracks, filter.searchQuery, isFa)
+        } else {
+            emptyList()
+        }
+        val artists = if (filter.libraryTab == LibraryTab.ARTISTS) {
+            buildArtistGroups(tracks, filter.searchQuery, isFa)
+        } else {
+            emptyList()
+        }
         val activeTrack = tracks.firstOrNull { it.id == playback.activeTrackId }
         val modalTrack = tracks.firstOrNull { it.id == meta.modalTrackId } ?: activeTrack
         val upNext = buildUpNext(activeTrack, tracks, filtered, playback.manualQueueIds)
+
+        val servicePool = filtered.ifEmpty { tracks }
+        PlaybackService.orderedPoolIds = servicePool.map { it.id }
+        PlaybackService.manualQueueIds = playback.manualQueueIds
+        PlaybackService.shuffleEnabled = playback.shuffle
+        PlaybackService.repeatModeSetting = playback.repeatMode
 
         PlayerUiState(
             allTracks = tracks,
@@ -339,6 +354,13 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         )
 
     init {
+        PlaybackService.onManualQueueUpdated = { updated ->
+            _manualQueueIds.value = updated
+        }
+        PlaybackService.onServiceClosedPlayback = {
+            _isPlaying.value = false
+            stopPositionPolling()
+        }
         bootstrap()
         connectMediaController()
     }
@@ -371,6 +393,24 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                         .firstOrNull() ?: loaded.first()
                     _activeTrackId.value = recentTrack.id
                     _playbackProgress.value = PlaybackProgress(0.0, recentTrack.durationSec)
+                    if (PlaybackService.latestSnapshot == null) {
+                        PlaybackService.latestSnapshot = PlaybackService.WidgetSnapshot(
+                            trackId = recentTrack.id,
+                            title = recentTrack.title,
+                            artist = recentTrack.artist,
+                            coverFilePath = recentTrack.coverFilePath,
+                            isPlaying = false,
+                            isFavorite = recentTrack.isFavorite
+                        )
+                        ToMusicWidgetProvider.updateAllWidgets(
+                            context = getApplication(),
+                            title = recentTrack.title,
+                            artist = recentTrack.artist,
+                            coverFilePath = recentTrack.coverFilePath,
+                            isPlaying = false,
+                            isFavorite = recentTrack.isFavorite
+                        )
+                    }
                 }
             } catch (_: Throwable) {
                 showNotice(if (isFaNow()) "خطا در بارگذاری کتابخانه موسیقی." else "Error loading music library.")
@@ -528,8 +568,6 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                                     durationSec = durMs / 1000.0
                                 )
                             }
-                        } else if (playbackState == Player.STATE_ENDED) {
-                            handlePlayNext(fromTrackEnded = true)
                         }
                     }
 
@@ -1029,8 +1067,31 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     fun toggleFavorite(id: String) {
         val target = uiState.value.allTracks.firstOrNull { it.id == id } ?: return
+        val nextFav = !target.isFavorite
         viewModelScope.launch {
-            repository.toggleFavorite(id, !target.isFavorite)
+            repository.toggleFavorite(id, nextFav)
+            if (id == _activeTrackId.value) {
+                PlaybackService.latestSnapshot = PlaybackService.WidgetSnapshot(
+                    trackId = target.id,
+                    title = target.title,
+                    artist = target.artist,
+                    coverFilePath = target.coverFilePath,
+                    isPlaying = _isPlaying.value,
+                    isFavorite = nextFav
+                )
+                ToMusicWidgetProvider.updateAllWidgets(
+                    context = getApplication(),
+                    title = target.title,
+                    artist = target.artist,
+                    coverFilePath = target.coverFilePath,
+                    isPlaying = _isPlaying.value,
+                    isFavorite = nextFav
+                )
+                mediaController?.sendCustomCommand(
+                    SessionCommand(PlaybackService.ACTION_SYNC_STATE, Bundle.EMPTY),
+                    Bundle.EMPTY
+                )
+            }
         }
     }
 
@@ -1239,6 +1300,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     override fun onCleared() {
+        PlaybackService.onManualQueueUpdated = null
+        PlaybackService.onServiceClosedPlayback = null
         stopPositionPolling()
         mediaObserverJob?.cancel()
         noticeJob?.cancel()

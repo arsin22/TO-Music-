@@ -93,6 +93,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.audio.AudioSpectrumHolder
 import com.example.data.model.AppThemeMode
 import com.example.ui.PlayerViewModel
 import com.example.ui.components.EditTrackModal
@@ -155,6 +156,8 @@ fun ToMusicApp(
     val audioPermission = remember { viewModel.requiredAudioPermission() }
     var askedPermissionOnce by remember { mutableStateOf(false) }
     var isSearchOpen by remember { mutableStateOf(false) }
+    var isAppInForeground by remember { mutableStateOf(true) }
+    var isTwoPaneLayout by remember { mutableStateOf(false) }
 
     // Runtime permission launcher for audio discovery + optional notification permission (API 33+)
     val permissionsLauncher = rememberLauncherForActivityResult(
@@ -218,15 +221,22 @@ fun ToMusicApp(
         }
     }
 
-    // Auto-sync whenever returning to the app (catches new downloads or permission changes)
+    // Auto-sync on resume + gate audio spectrum FFT on foreground visibility
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) {
-                viewModel.onPermissionCheckOrResume()
+            when (event) {
+                Lifecycle.Event.ON_START -> isAppInForeground = true
+                Lifecycle.Event.ON_STOP -> isAppInForeground = false
+                Lifecycle.Event.ON_RESUME -> viewModel.onPermissionCheckOrResume()
+                else -> Unit
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            AudioSpectrumHolder.isAnalysisEnabled = false
+            AudioSpectrumHolder.clear()
+        }
     }
 
     // Fallback SAF multi-file audio + ZIP picker (only triggered from Settings or empty-state fallback)
@@ -289,6 +299,16 @@ fun ToMusicApp(
                 targetValue = target,
                 animationSpec = spring(dampingRatio = 0.88f, stiffness = 360f)
             )
+        }
+    }
+
+    val isVisualizerVisible = isAppInForeground &&
+        state.isPlaying &&
+        (state.isMobileSheetOpen || expandProgress.value > 0.01f || state.showLyricsModal || isTwoPaneLayout)
+    LaunchedEffect(isVisualizerVisible) {
+        AudioSpectrumHolder.isAnalysisEnabled = isVisualizerVisible
+        if (!isVisualizerVisible) {
+            AudioSpectrumHolder.clear()
         }
     }
 
@@ -512,6 +532,7 @@ fun ToMusicApp(
                         .fillMaxWidth()
                 ) {
                     val isTwoPane = maxWidth >= 840.dp
+                    isTwoPaneLayout = isTwoPane
 
                     if (state.isInitialLoading) {
                         Row(

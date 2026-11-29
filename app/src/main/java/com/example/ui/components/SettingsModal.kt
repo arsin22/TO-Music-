@@ -1,5 +1,7 @@
 package com.example.ui.components
 
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -24,12 +26,12 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.FolderOpen
-import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Tune
@@ -42,18 +44,23 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.model.AppLanguage
 import com.example.data.model.AppThemeMode
+import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.LocalAppColors
 import com.example.ui.theme.LocalStrings
 
@@ -77,6 +84,7 @@ fun SettingsModal(
 ) {
     val colors = LocalAppColors.current
     val s = LocalStrings.current
+    val context = LocalContext.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     ModalBottomSheet(
@@ -285,6 +293,48 @@ fun SettingsModal(
                         subtitle = s.versionLabel,
                         onClick = {},
                         enabled = false
+                    )
+                    HorizontalDivider(color = colors.glassBorder)
+                    SettingsActionRow(
+                        icon = Icons.Rounded.Person,
+                        iconTint = colors.accentSkyText,
+                        title = s.developerLabel,
+                        subtitle = null,
+                        trailing = {
+                            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                                Box(
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(colors.accentSky.copy(alpha = 0.14f))
+                                        .border(1.dp, colors.accentSky.copy(alpha = 0.35f), CircleShape)
+                                        .padding(horizontal = 12.dp, vertical = 5.dp)
+                                ) {
+                                    Text(
+                                        text = "@Espierz",
+                                        fontFamily = JetBrainsMonoFontFamily,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = colors.accentSkyText
+                                    )
+                                }
+                            }
+                        },
+                        onClick = {
+                            val openedTelegram = runCatching {
+                                context.startActivity(
+                                    Intent(Intent.ACTION_VIEW, Uri.parse("tg://resolve?domain=Espierz"))
+                                )
+                                true
+                            }.getOrDefault(false)
+                            if (!openedTelegram) {
+                                runCatching {
+                                    context.startActivity(
+                                        Intent(Intent.ACTION_VIEW, Uri.parse("https://t.me/Espierz"))
+                                    )
+                                }
+                            }
+                        },
+                        modifier = Modifier.testTag("settings_developer_telegram")
                     )
                 }
             }

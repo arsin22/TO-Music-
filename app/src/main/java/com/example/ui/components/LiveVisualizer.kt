@@ -18,6 +18,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import com.example.audio.AudioSpectrumHolder
+import kotlinx.coroutines.delay
 import kotlin.math.exp
 import kotlin.math.sin
 
@@ -34,7 +35,6 @@ fun LiveVisualizer(
     var frameTick by remember { mutableLongStateOf(0L) }
     val rawSpectrum = remember { FloatArray(BAR_COUNT) }
     val displayBars = remember { FloatArray(BAR_COUNT) { 0.10f } }
-    var phase by remember { mutableLongStateOf(0L) }
 
     LaunchedEffect(isPlaying, playbackRate) {
         var lastNanos = 0L
@@ -54,7 +54,6 @@ fun LiveVisualizer(
                     val target = when {
                         hasSignal -> (0.10f + rawSpectrum[i] * 0.88f).coerceIn(0.10f, 0.98f)
                         isPlaying -> {
-                            // Ultra-subtle idle pulse during silent intros before audio samples arrive
                             0.10f + 0.03f * (0.5f + 0.5f * sin(frameNanos / 2.2e8f + i * 0.45f))
                         }
                         else -> (0.09f + 0.025f * sin(i * 0.55f)).coerceIn(0.07f, 0.14f)
@@ -69,9 +68,7 @@ fun LiveVisualizer(
                 if (isPlaying || anyMoving) {
                     frameTick = frameNanos
                 }
-                phase = frameNanos
             }
-            // If paused and bars have fully settled at rest, stop spinning the frame loop
             if (!isPlaying && displayBars.all { it <= 0.15f }) {
                 break
             }
@@ -93,7 +90,6 @@ fun LiveVisualizer(
             .width(268.dp)
             .height(50.dp)
     ) {
-        // Read frameTick inside DrawScope so only the Canvas draws on each vsync
         @Suppress("UNUSED_VARIABLE")
         val tick = frameTick
 
@@ -124,47 +120,34 @@ fun MiniEqualizer(
 ) {
     var frameTick by remember { mutableLongStateOf(0L) }
     val rawSpectrum = remember { FloatArray(BAR_COUNT) }
-    val displayMini = remember { FloatArray(4) { 0.22f } }
+    val displayMini = remember { FloatArray(4) { 0.24f } }
 
     LaunchedEffect(isPlaying) {
-        var lastNanos = 0L
+        if (!isPlaying) {
+            displayMini.fill(0.24f)
+            frameTick++
+            return@LaunchedEffect
+        }
+        var t = 0f
         while (true) {
-            withFrameNanos { frameNanos ->
-                val dtSec = if (lastNanos == 0L) 0.016f
-                else ((frameNanos - lastNanos) / 1_000_000_000f).coerceIn(0.001f, 0.05f)
-                lastNanos = frameNanos
-
-                val energy = if (isPlaying) AudioSpectrumHolder.readSpectrum(rawSpectrum) else 0f
-                val hasSignal = isPlaying && energy > 0.002f
-                val attackRate = 1f - exp(-20f * dtSec)
-                val releaseRate = 1f - exp(-10f * dtSec)
-
-                var anyMoving = false
-                for (b in 0 until 4) {
-                    val target = if (hasSignal) {
-                        val start = b * 7
-                        var sum = 0f
-                        for (k in start until start + 7) sum += rawSpectrum[k]
-                        (0.22f + (sum / 7f) * 0.95f).coerceIn(0.22f, 1f)
-                    } else if (isPlaying) {
-                        0.28f + 0.14f * (0.5f + 0.5f * sin(frameNanos / 1.8e8f + b * 1.1f))
-                    } else {
-                        0.24f
-                    }
-                    val cur = displayMini[b]
-                    val factor = if (target > cur) attackRate else releaseRate
-                    val next = cur + (target - cur) * factor
-                    if (kotlin.math.abs(next - cur) > 0.002f) anyMoving = true
-                    displayMini[b] = next
+            val energy = if (AudioSpectrumHolder.isAnalysisEnabled) {
+                AudioSpectrumHolder.readSpectrum(rawSpectrum)
+            } else 0f
+            val hasSignal = energy > 0.002f
+            for (b in 0 until 4) {
+                val target = if (hasSignal) {
+                    val start = b * 7
+                    var sum = 0f
+                    for (k in start until start + 7) sum += rawSpectrum[k]
+                    (0.24f + (sum / 7f) * 0.85f).coerceIn(0.24f, 1f)
+                } else {
+                    0.34f + 0.42f * (0.5f + 0.5f * sin(t + b * 1.15f))
                 }
-
-                if (isPlaying || anyMoving) {
-                    frameTick = frameNanos
-                }
+                displayMini[b] = displayMini[b] * 0.45f + target * 0.55f
             }
-            if (!isPlaying && displayMini.all { it <= 0.26f }) {
-                break
-            }
+            frameTick++
+            t += 0.28f
+            delay(48L)
         }
     }
 

@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
     <item
-        android:width="76dp"
-        android:height="76dp"
-        android:drawable="@drawable/to_music_icon_1795690408372"
+        android:width="72dp"
+        android:height="72dp"
+        android:drawable="@drawable/icon_matte_single_1795941723078"
         android:gravity="center" />
 </layer-list>

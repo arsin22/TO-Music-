@@ -22,4 +22,5 @@
     <string name="ringtone_action">زنگ و آلارم</string>
     <string name="edit_action">ویرایش</string>
     <string name="close_action">بستن</string>
+    <string name="notif_favorite_action">علاقه‌مندی</string>
 </resources>

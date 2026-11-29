@@ -1,13 +1,17 @@
 package com.example.audio
 
 import android.app.PendingIntent
+import android.content.Context
 import android.content.Intent
 import android.media.audiofx.Equalizer
+import android.net.Uri
 import android.os.Bundle
-import android.content.Context
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.ForwardingPlayer
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DefaultRenderersFactory
@@ -16,12 +20,18 @@ import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.audio.TeeAudioProcessor
 import androidx.media3.session.CommandButton
+import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import androidx.media3.session.SessionCommand
 import androidx.media3.session.SessionResult
 import com.example.MainActivity
+import com.example.R
+import com.example.data.local.AppDatabase
 import com.example.data.local.PlayerPreferences
+import com.example.data.model.RepeatMode
+import com.example.data.model.TrackEntity
+import com.example.widget.ToMusicWidgetProvider
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import kotlinx.coroutines.CoroutineScope
@@ -30,25 +40,79 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
 import kotlin.math.abs
 
 class PlaybackService : MediaSessionService() {
 
+    data class WidgetSnapshot(
+        val trackId: String,
+        val title: String,
+        val artist: String,
+        val coverFilePath: String?,
+        val isPlaying: Boolean,
+        val isFavorite: Boolean
+    )
+
     private var mediaSession: MediaSession? = null
     private var exoPlayer: ExoPlayer? = null
+    private var forwardingPlayer: ForwardingPlayer? = null
     private var equalizer: Equalizer? = null
     private var latestGainsDb: IntArray = intArrayOf(0, 0, 0, 0, 0)
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
+    private val favoriteCommand = SessionCommand(ACTION_TOGGLE_FAVORITE, Bundle.EMPTY)
+    private val closeCommand = SessionCommand(ACTION_CLOSE_PLAYER, Bundle.EMPTY)
+    private val eqCommand = SessionCommand(ACTION_SET_EQ, Bundle.EMPTY)
+    private val syncMetaCommand = SessionCommand(ACTION_SYNC_STATE, Bundle.EMPTY)
+
     companion object {
         const val ACTION_SET_EQ = "com.example.action.SET_EQ"
+        const val ACTION_TOGGLE_FAVORITE = "com.example.action.TOGGLE_FAVORITE"
+        const val ACTION_CLOSE_PLAYER = "com.example.action.CLOSE_PLAYER"
+        const val ACTION_SYNC_STATE = "com.example.action.SYNC_STATE"
+
+        const val ACTION_WIDGET_TOGGLE_PLAY = "com.example.action.WIDGET_TOGGLE_PLAY"
+        const val ACTION_WIDGET_NEXT = "com.example.action.WIDGET_NEXT"
+        const val ACTION_WIDGET_PREV = "com.example.action.WIDGET_PREV"
+        const val ACTION_WIDGET_TOGGLE_FAVORITE = "com.example.action.WIDGET_TOGGLE_FAVORITE"
+
         const val EXTRA_EQ_GAINS = "extra_eq_gains"
         private val TARGET_BAND_FREQS_HZ = intArrayOf(60, 230, 910, 3600, 14000)
+
+        @Volatile
+        var latestSnapshot: WidgetSnapshot? = null
+
+        @Volatile
+        var shuffleEnabled: Boolean = false
+
+        @Volatile
+        var repeatModeSetting: RepeatMode = RepeatMode.ALL
+
+        @Volatile
+        var orderedPoolIds: List<String> = emptyList()
+
+        @Volatile
+        var manualQueueIds: List<String> = emptyList()
+
+        @Volatile
+        var onManualQueueUpdated: ((List<String>) -> Unit)? = null
+
+        @Volatile
+        var onServiceClosedPlayback: (() -> Unit)? = null
     }
 
     @OptIn(UnstableApi::class)
     override fun onCreate() {
         super.onCreate()
+
+        val notificationProvider = DefaultMediaNotificationProvider.Builder(this)
+            .build()
+            .apply {
+                setSmallIcon(R.drawable.ic_notif_music)
+            }
+        setMediaNotificationProvider(notificationProvider)
 
         val audioAttributes = AudioAttributes.Builder()
             .setUsage(C.USAGE_MEDIA)
@@ -70,14 +134,55 @@ class PlaybackService : MediaSessionService() {
             }
         }
 
-        val player = ExoPlayer.Builder(this, renderersFactory)
+        val rawPlayer = ExoPlayer.Builder(this, renderersFactory)
             .setAudioAttributes(audioAttributes, true)
             .setHandleAudioBecomingNoisy(true)
             .build()
 
-        exoPlayer = player
+        exoPlayer = rawPlayer
 
-        player.addListener(object : Player.Listener {
+        val wrappedPlayer = object : ForwardingPlayer(rawPlayer) {
+            override fun getAvailableCommands(): Player.Commands {
+                return super.getAvailableCommands().buildUpon()
+                    .add(Player.COMMAND_SEEK_TO_NEXT)
+                    .add(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)
+                    .add(Player.COMMAND_SEEK_TO_PREVIOUS)
+                    .add(Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM)
+                    .build()
+            }
+
+            override fun isCommandAvailable(command: Int): Boolean {
+                return when (command) {
+                    Player.COMMAND_SEEK_TO_NEXT,
+                    Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM,
+                    Player.COMMAND_SEEK_TO_PREVIOUS,
+                    Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM -> true
+                    else -> super.isCommandAvailable(command)
+                }
+            }
+
+            override fun hasNextMediaItem(): Boolean = true
+            override fun hasPreviousMediaItem(): Boolean = true
+
+            override fun seekToNext() {
+                handleSkipNext(fromTrackEnded = false)
+            }
+
+            override fun seekToNextMediaItem() {
+                handleSkipNext(fromTrackEnded = false)
+            }
+
+            override fun seekToPrevious() {
+                handleSkipPrev()
+            }
+
+            override fun seekToPreviousMediaItem() {
+                handleSkipPrev()
+            }
+        }
+        forwardingPlayer = wrappedPlayer
+
+        rawPlayer.addListener(object : Player.Listener {
             override fun onAudioSessionIdChanged(audioSessionId: Int) {
                 attachEqualizer(audioSessionId)
             }
@@ -86,16 +191,38 @@ class PlaybackService : MediaSessionService() {
                 if (!isPlaying) {
                     AudioSpectrumHolder.clear()
                 }
+                refreshSnapshotAndUi(isPlayingOverride = isPlaying)
+            }
+
+            override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                val id = mediaItem?.mediaId
+                if (!id.isNullOrBlank()) {
+                    serviceScope.launch {
+                        val track = withContext(Dispatchers.IO) {
+                            AppDatabase.getInstance(applicationContext).trackDao().getTrackById(id)
+                        }
+                        if (track != null) {
+                            updateSnapshot(track, rawPlayer.isPlaying)
+                            updateSessionCustomLayout(track.isFavorite)
+                        }
+                    }
+                }
+            }
+
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                if (playbackState == Player.STATE_ENDED) {
+                    handleSkipNext(fromTrackEnded = true)
+                }
             }
         })
 
         serviceScope.launch {
             val prefs = PlayerPreferences(applicationContext).eqSettingsFlow.first()
             latestGainsDb = prefs.gainsDb.toIntArray()
-            player.volume = prefs.volume
-            player.setPlaybackSpeed(prefs.playbackRate)
-            if (player.audioSessionId != C.AUDIO_SESSION_ID_UNSET) {
-                attachEqualizer(player.audioSessionId)
+            rawPlayer.volume = prefs.volume
+            rawPlayer.setPlaybackSpeed(prefs.playbackRate)
+            if (rawPlayer.audioSessionId != C.AUDIO_SESSION_ID_UNSET) {
+                attachEqualizer(rawPlayer.audioSessionId)
             }
         }
 
@@ -109,10 +236,9 @@ class PlaybackService : MediaSessionService() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val eqSessionCommand = SessionCommand(ACTION_SET_EQ, Bundle.EMPTY)
-
-        mediaSession = MediaSession.Builder(this, player)
+        mediaSession = MediaSession.Builder(this, wrappedPlayer)
             .setSessionActivity(pendingIntent)
+            .setCustomLayout(buildCustomButtons(isFavorite = false))
             .setCallback(object : MediaSession.Callback {
                 override fun onConnect(
                     session: MediaSession,
@@ -120,10 +246,21 @@ class PlaybackService : MediaSessionService() {
                 ): MediaSession.ConnectionResult {
                     val sessionCommands = MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS
                         .buildUpon()
-                        .add(eqSessionCommand)
+                        .add(eqCommand)
+                        .add(favoriteCommand)
+                        .add(closeCommand)
+                        .add(syncMetaCommand)
+                        .build()
+                    val playerCommands = MediaSession.ConnectionResult.DEFAULT_PLAYER_COMMANDS
+                        .buildUpon()
+                        .add(Player.COMMAND_SEEK_TO_NEXT)
+                        .add(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)
+                        .add(Player.COMMAND_SEEK_TO_PREVIOUS)
+                        .add(Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM)
                         .build()
                     return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
                         .setAvailableSessionCommands(sessionCommands)
+                        .setAvailablePlayerCommands(playerCommands)
                         .build()
                 }
 
@@ -133,18 +270,292 @@ class PlaybackService : MediaSessionService() {
                     customCommand: SessionCommand,
                     args: Bundle
                 ): ListenableFuture<SessionResult> {
-                    if (customCommand.customAction == ACTION_SET_EQ) {
-                        val gains = args.getIntArray(EXTRA_EQ_GAINS)
-                        if (gains != null && gains.size == 5) {
-                            latestGainsDb = gains.copyOf()
-                            applyEqGains(latestGainsDb)
+                    when (customCommand.customAction) {
+                        ACTION_SET_EQ -> {
+                            val gains = args.getIntArray(EXTRA_EQ_GAINS)
+                            if (gains != null && gains.size == 5) {
+                                latestGainsDb = gains.copyOf()
+                                applyEqGains(latestGainsDb)
+                            }
+                            return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
                         }
-                        return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+
+                        ACTION_TOGGLE_FAVORITE -> {
+                            toggleCurrentFavoriteFromService()
+                            return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+                        }
+
+                        ACTION_CLOSE_PLAYER -> {
+                            closePlaybackAndNotification()
+                            return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+                        }
+
+                        ACTION_SYNC_STATE -> {
+                            refreshSnapshotAndUi()
+                            return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+                        }
                     }
                     return super.onCustomCommand(session, controller, customCommand, args)
                 }
             })
             .build()
+    }
+
+    @OptIn(UnstableApi::class)
+    private fun buildCustomButtons(isFavorite: Boolean): List<CommandButton> {
+        val favBtn = CommandButton.Builder(
+            if (isFavorite) CommandButton.ICON_HEART_FILLED else CommandButton.ICON_HEART_UNFILLED
+        )
+            .setCustomIconResId(
+                if (isFavorite) R.drawable.ic_notif_heart_filled else R.drawable.ic_notif_heart_outline
+            )
+            .setSessionCommand(favoriteCommand)
+            .setDisplayName(getString(R.string.notif_favorite_action))
+            .setEnabled(true)
+            .build()
+
+        val closeBtn = CommandButton.Builder(CommandButton.ICON_UNDEFINED)
+            .setCustomIconResId(R.drawable.ic_notif_close)
+            .setSessionCommand(closeCommand)
+            .setDisplayName(getString(R.string.close_action))
+            .setEnabled(true)
+            .build()
+
+        return listOf(favBtn, closeBtn)
+    }
+
+    @OptIn(UnstableApi::class)
+    private fun updateSessionCustomLayout(isFavorite: Boolean) {
+        mediaSession?.setCustomLayout(buildCustomButtons(isFavorite))
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        when (intent?.action) {
+            ACTION_WIDGET_TOGGLE_PLAY -> handleWidgetTogglePlay()
+            ACTION_WIDGET_NEXT -> handleSkipNext(fromTrackEnded = false)
+            ACTION_WIDGET_PREV -> handleSkipPrev()
+            ACTION_WIDGET_TOGGLE_FAVORITE -> toggleCurrentFavoriteFromService()
+        }
+        return super.onStartCommand(intent, flags, startId)
+    }
+
+    private fun handleWidgetTogglePlay() {
+        val player = exoPlayer ?: return
+        if (player.mediaItemCount > 0) {
+            if (player.isPlaying) {
+                player.pause()
+            } else {
+                player.play()
+            }
+            return
+        }
+        serviceScope.launch {
+            val all = withContext(Dispatchers.IO) {
+                AppDatabase.getInstance(applicationContext).trackDao().getAllTracksOnce()
+            }
+            val candidate = latestSnapshot?.trackId?.let { id -> all.firstOrNull { it.id == id } }
+                ?: all.maxByOrNull { it.lastPlayedAt ?: 0L }
+                ?: all.firstOrNull()
+            if (candidate != null) {
+                playTrackInternal(candidate, recordStats = true)
+            }
+        }
+    }
+
+    private fun handleSkipNext(fromTrackEnded: Boolean) {
+        val player = exoPlayer ?: return
+        if (fromTrackEnded && repeatModeSetting == RepeatMode.ONE && player.mediaItemCount > 0) {
+            player.seekTo(0L)
+            player.play()
+            return
+        }
+
+        serviceScope.launch {
+            val all = withContext(Dispatchers.IO) {
+                AppDatabase.getInstance(applicationContext).trackDao().getAllTracksOnce()
+            }
+            if (all.isEmpty()) return@launch
+
+            val queue = manualQueueIds
+            if (queue.isNotEmpty()) {
+                val nextId = queue.first()
+                val remaining = queue.drop(1)
+                manualQueueIds = remaining
+                onManualQueueUpdated?.invoke(remaining)
+                val queuedTrack = all.firstOrNull { it.id == nextId }
+                if (queuedTrack != null) {
+                    playTrackInternal(queuedTrack, recordStats = true)
+                    return@launch
+                }
+            }
+
+            val pool = resolveOrderedPool(all)
+            if (pool.isEmpty()) return@launch
+            val currentId = player.currentMediaItem?.mediaId ?: latestSnapshot?.trackId
+
+            if (shuffleEnabled && pool.size > 1) {
+                val candidates = pool.filter { it.id != currentId }
+                val pick = candidates.randomOrNull() ?: pool.first()
+                playTrackInternal(pick, recordStats = true)
+                return@launch
+            }
+
+            val currentIdx = pool.indexOfFirst { it.id == currentId }
+            val isLast = currentIdx == pool.lastIndex
+            if (fromTrackEnded && isLast && repeatModeSetting == RepeatMode.OFF) {
+                player.pause()
+                player.seekTo(0L)
+                refreshSnapshotAndUi(isPlayingOverride = false)
+                return@launch
+            }
+
+            val nextIdx = if (currentIdx >= 0) (currentIdx + 1) % pool.size else 0
+            playTrackInternal(pool[nextIdx], recordStats = true)
+        }
+    }
+
+    private fun handleSkipPrev() {
+        val player = exoPlayer ?: return
+        if (player.mediaItemCount > 0 && player.currentPosition > 3000L) {
+            player.seekTo(0L)
+            return
+        }
+
+        serviceScope.launch {
+            val all = withContext(Dispatchers.IO) {
+                AppDatabase.getInstance(applicationContext).trackDao().getAllTracksOnce()
+            }
+            val pool = resolveOrderedPool(all)
+            if (pool.isEmpty()) return@launch
+            val currentId = player.currentMediaItem?.mediaId ?: latestSnapshot?.trackId
+            val currentIdx = pool.indexOfFirst { it.id == currentId }
+            val prevIdx = if (currentIdx > 0) currentIdx - 1 else pool.lastIndex
+            playTrackInternal(pool[prevIdx], recordStats = true)
+        }
+    }
+
+    private fun resolveOrderedPool(all: List<TrackEntity>): List<TrackEntity> {
+        val ids = orderedPoolIds
+        if (ids.isEmpty()) return all
+        val byId = all.associateBy { it.id }
+        val resolved = ids.mapNotNull { byId[it] }
+        return resolved.ifEmpty { all }
+    }
+
+    private suspend fun playTrackInternal(track: TrackEntity, recordStats: Boolean) {
+        val player = exoPlayer ?: return
+        val mediaUri = resolvePlayableUri(track.audioFilePath) ?: return
+        val artworkUri = track.coverFilePath?.let { path ->
+            when {
+                path.startsWith("content://") || path.startsWith("file://") -> Uri.parse(path)
+                else -> File(path).takeIf { it.exists() }?.let { Uri.fromFile(it) }
+            }
+        }
+        val metadata = MediaMetadata.Builder()
+            .setTitle(track.title)
+            .setArtist(track.artist)
+            .setAlbumTitle(track.album.ifBlank { "TO Music" })
+            .apply { if (artworkUri != null) setArtworkUri(artworkUri) }
+            .build()
+
+        val item = MediaItem.Builder()
+            .setMediaId(track.id)
+            .setUri(mediaUri)
+            .setMediaMetadata(metadata)
+            .build()
+
+        player.setMediaItem(item)
+        player.prepare()
+        player.play()
+        updateSnapshot(track, isPlaying = true)
+        updateSessionCustomLayout(track.isFavorite)
+
+        if (recordStats) {
+            withContext(Dispatchers.IO) {
+                AppDatabase.getInstance(applicationContext).trackDao()
+                    .updatePlayStats(track.id, System.currentTimeMillis(), track.playCount + 1)
+            }
+        }
+    }
+
+    private fun resolvePlayableUri(audioFilePath: String): Uri? {
+        return if (audioFilePath.startsWith("content://") || audioFilePath.startsWith("file://")) {
+            Uri.parse(audioFilePath)
+        } else {
+            val f = File(audioFilePath)
+            if (f.exists()) Uri.fromFile(f) else null
+        }
+    }
+
+    private fun toggleCurrentFavoriteFromService() {
+        val activeId = exoPlayer?.currentMediaItem?.mediaId ?: latestSnapshot?.trackId ?: return
+        serviceScope.launch {
+            val dao = AppDatabase.getInstance(applicationContext).trackDao()
+            val track = withContext(Dispatchers.IO) { dao.getTrackById(activeId) } ?: return@launch
+            val nextFav = !track.isFavorite
+            withContext(Dispatchers.IO) {
+                dao.updateFavorite(track.id, nextFav)
+            }
+            val updated = track.copy(isFavorite = nextFav)
+            updateSnapshot(updated, exoPlayer?.isPlaying ?: false)
+            updateSessionCustomLayout(nextFav)
+        }
+    }
+
+    private fun refreshSnapshotAndUi(isPlayingOverride: Boolean? = null) {
+        val activeId = exoPlayer?.currentMediaItem?.mediaId ?: latestSnapshot?.trackId ?: return
+        val playing = isPlayingOverride ?: (exoPlayer?.isPlaying == true)
+        serviceScope.launch {
+            val track = withContext(Dispatchers.IO) {
+                AppDatabase.getInstance(applicationContext).trackDao().getTrackById(activeId)
+            } ?: return@launch
+            updateSnapshot(track, playing)
+            updateSessionCustomLayout(track.isFavorite)
+        }
+    }
+
+    private fun updateSnapshot(track: TrackEntity, isPlaying: Boolean) {
+        val snap = WidgetSnapshot(
+            trackId = track.id,
+            title = track.title,
+            artist = track.artist,
+            coverFilePath = track.coverFilePath,
+            isPlaying = isPlaying,
+            isFavorite = track.isFavorite
+        )
+        latestSnapshot = snap
+        ToMusicWidgetProvider.updateAllWidgets(
+            context = applicationContext,
+            title = snap.title,
+            artist = snap.artist,
+            coverFilePath = snap.coverFilePath,
+            isPlaying = snap.isPlaying,
+            isFavorite = snap.isFavorite
+        )
+    }
+
+    private fun closePlaybackAndNotification() {
+        AudioSpectrumHolder.clear()
+        exoPlayer?.let { player ->
+            player.playWhenReady = false
+            player.pause()
+            player.stop()
+            player.clearMediaItems()
+        }
+        latestSnapshot = latestSnapshot?.copy(isPlaying = false)
+        latestSnapshot?.let { snap ->
+            ToMusicWidgetProvider.updateAllWidgets(
+                context = applicationContext,
+                title = snap.title,
+                artist = snap.artist,
+                coverFilePath = snap.coverFilePath,
+                isPlaying = false,
+                isFavorite = snap.isFavorite
+            )
+        }
+        onServiceClosedPlayback?.invoke()
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
     }
 
     private fun attachEqualizer(audioSessionId: Int) {
@@ -170,7 +581,6 @@ class PlaybackService : MediaSessionService() {
             for (bandIdx in 0 until numBands) {
                 val band = bandIdx.toShort()
                 val centerHz = eq.getCenterFreq(band) / 1000
-                // Find closest target band among [60, 230, 910, 3600, 14000]
                 var bestTarget = 0
                 var bestDist = Int.MAX_VALUE
                 for (i in TARGET_BAND_FREQS_HZ.indices) {
@@ -205,10 +615,11 @@ class PlaybackService : MediaSessionService() {
         runCatching { equalizer?.release() }
         equalizer = null
         mediaSession?.run {
-            player.release()
+            exoPlayer?.release()
             release()
             mediaSession = null
         }
+        forwardingPlayer = null
         exoPlayer = null
         super.onDestroy()
     }

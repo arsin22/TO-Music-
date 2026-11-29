@@ -1,12 +1,6 @@
 package com.example.ui.components
 
 import android.net.Uri
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
@@ -24,9 +18,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.rotate
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -37,6 +28,7 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.example.ui.theme.LocalAppColors
 import java.io.File
+import java.util.concurrent.ConcurrentHashMap
 
 enum class ArtworkSize(val dp: Dp, val corner: Dp, val iconDp: Dp) {
     SM(46.dp, 12.dp, 22.dp),
@@ -44,8 +36,23 @@ enum class ArtworkSize(val dp: Dp, val corner: Dp, val iconDp: Dp) {
     LG(256.dp, 26.dp, 90.dp)
 }
 
+object FailedCoverRegistry {
+    private val failedPaths: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
+    fun isFailed(path: String?): Boolean {
+        if (path.isNullOrBlank()) return false
+        return path in failedPaths
+    }
+
+    fun markFailed(path: String?) {
+        if (!path.isNullOrBlank()) {
+            failedPaths.add(path)
+        }
+    }
+}
+
 fun resolveCoverModel(coverFilePath: String?): Any? {
-    if (coverFilePath.isNullOrBlank()) return null
+    if (coverFilePath.isNullOrBlank() || FailedCoverRegistry.isFailed(coverFilePath)) return null
     return if (coverFilePath.startsWith("content://") || coverFilePath.startsWith("file://")) {
         Uri.parse(coverFilePath)
     } else {
@@ -59,7 +66,7 @@ fun TrackArtwork(
     coverFilePath: String?,
     accentHue: Int,
     size: ArtworkSize = ArtworkSize.MD,
-    isPlaying: Boolean = false,
+    @Suppress("UNUSED_PARAMETER") isPlaying: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val colors = LocalAppColors.current
@@ -67,7 +74,9 @@ fun TrackArtwork(
     val pxSize = with(LocalDensity.current) { size.dp.roundToPx().coerceAtLeast(64) }
     val shape = remember(size.corner) { RoundedCornerShape(size.corner) }
     val coverModel = remember(coverFilePath) { resolveCoverModel(coverFilePath) }
-    var imageError by remember(coverFilePath) { mutableStateOf(false) }
+    var imageError by remember(coverFilePath) {
+        mutableStateOf(FailedCoverRegistry.isFailed(coverFilePath))
+    }
 
     val imageRequest = remember(coverModel, pxSize, context) {
         coverModel?.let { model ->
@@ -85,11 +94,10 @@ fun TrackArtwork(
     val deepBase = remember(accentHue, colors.isDark) {
         Color.hsl(
             accentHue.toFloat(),
-            if (colors.isDark) 0.45f else 0.38f,
-            if (colors.isDark) 0.16f else 0.86f
+            if (colors.isDark) 0.42f else 0.34f,
+            if (colors.isDark) 0.17f else 0.86f
         ).copy(alpha = 0.96f)
     }
-    val baseEnd = if (colors.isDark) Color(0xFF09090B) else Color(0xFFDCE4F2)
 
     Box(
         contentAlignment = Alignment.Center,
@@ -100,64 +108,21 @@ fun TrackArtwork(
             .border(1.dp, colors.glassBorderStrong, shape)
     ) {
         if (showFallback) {
-            val topGlow = Color.hsl(
-                accentHue.toFloat(),
-                if (colors.isDark) 0.82f else 0.72f,
-                if (colors.isDark) 0.62f else 0.66f
-            ).copy(alpha = if (colors.isDark) 0.42f else 0.35f)
-
-            val rotation = if (isPlaying) {
-                val infiniteTransition = rememberInfiniteTransition(label = "disc_spin")
-                val angle by infiniteTransition.animateFloat(
-                    initialValue = 0f,
-                    targetValue = 360f,
-                    animationSpec = infiniteRepeatable(
-                        animation = tween(durationMillis = 9000, easing = LinearEasing),
-                        repeatMode = RepeatMode.Restart
-                    ),
-                    label = "disc_angle"
-                )
-                angle
-            } else {
-                0f
-            }
-
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(
-                        Brush.linearGradient(
-                            colors = listOf(deepBase, baseEnd),
-                            start = Offset(0f, 0f),
-                            end = Offset(Float.POSITIVE_INFINITY, Float.POSITIVE_INFINITY)
-                        )
-                    )
-            )
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(
-                        Brush.radialGradient(
-                            colors = listOf(topGlow, Color.Transparent),
-                            center = Offset(0.25f * pxSize, 0.2f * pxSize),
-                            radius = pxSize * 0.9f
-                        )
-                    )
-            )
             Icon(
                 imageVector = Icons.Rounded.Album,
                 contentDescription = title,
-                tint = if (colors.isDark) Color.White.copy(alpha = 0.82f) else Color(0xFF1E293B).copy(alpha = 0.78f),
-                modifier = Modifier
-                    .size(size.iconDp)
-                    .rotate(rotation)
+                tint = if (colors.isDark) Color.White.copy(alpha = 0.78f) else Color(0xFF1E293B).copy(alpha = 0.76f),
+                modifier = Modifier.size(size.iconDp)
             )
         } else {
             AsyncImage(
                 model = imageRequest,
                 contentDescription = title,
                 contentScale = ContentScale.Crop,
-                onError = { imageError = true },
+                onError = {
+                    FailedCoverRegistry.markFailed(coverFilePath)
+                    imageError = true
+                },
                 modifier = Modifier.fillMaxSize()
             )
         }

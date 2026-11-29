@@ -51,6 +51,7 @@ import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.Mic
@@ -1272,10 +1273,13 @@ private fun TrackRowItem(
             horizontalArrangement = Arrangement.spacedBy(2.dp)
         ) {
             if (isActive) {
-                MiniEqualizer(
-                    isPlaying = isPlaying,
-                    accentHue = track.accentHue,
-                    modifier = Modifier.padding(end = 6.dp)
+                Icon(
+                    imageVector = Icons.Rounded.GraphicEq,
+                    contentDescription = null,
+                    tint = colors.accentSkyText,
+                    modifier = Modifier
+                        .padding(end = 6.dp)
+                        .size(18.dp)
                 )
             }
 
@@ -1331,7 +1335,9 @@ private fun AlbumGridCard(
     val context = LocalContext.current
     val shape = remember { RoundedCornerShape(18.dp) }
     val coverModel = remember(album.coverFilePath) { resolveCoverModel(album.coverFilePath) }
-    var imageError by remember(album.coverFilePath) { mutableStateOf(false) }
+    var imageError by remember(album.coverFilePath) {
+        mutableStateOf(FailedCoverRegistry.isFailed(album.coverFilePath))
+    }
     val imageRequest = remember(coverModel, context) {
         coverModel?.let {
             ImageRequest.Builder(context)
@@ -1378,7 +1384,10 @@ private fun AlbumGridCard(
                     model = imageRequest,
                     contentDescription = album.name,
                     contentScale = ContentScale.Crop,
-                    onError = { imageError = true },
+                    onError = {
+                        FailedCoverRegistry.markFailed(album.coverFilePath)
+                        imageError = true
+                    },
                     modifier = Modifier.fillMaxSize()
                 )
             }

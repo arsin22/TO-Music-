@@ -1,5 +1,6 @@
 package com.example.data.model
 
+import androidx.compose.runtime.Immutable
 import androidx.room.Entity
 import androidx.room.PrimaryKey
 import kotlinx.serialization.Serializable
@@ -65,6 +66,7 @@ enum class RingtoneTarget(
     fun label(isFa: Boolean): String = if (isFa) labelFa else labelEn
 }
 
+@Immutable
 @Entity(tableName = "tracks")
 data class TrackEntity(
     @PrimaryKey val id: String,
@@ -87,6 +89,7 @@ data class TrackEntity(
     val syncedLyrics: String? = null
 )
 
+@Immutable
 data class AlbumGroup(
     val name: String,
     val artistSummary: String,
@@ -96,6 +99,7 @@ data class AlbumGroup(
     val accentHue: Int
 )
 
+@Immutable
 data class ArtistGroup(
     val name: String,
     val tracks: List<TrackEntity>,
