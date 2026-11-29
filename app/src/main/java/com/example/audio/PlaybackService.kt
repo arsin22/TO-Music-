@@ -42,6 +42,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.util.IdentityHashMap
 import kotlin.math.abs
 
 class PlaybackService : MediaSessionService() {
@@ -141,14 +142,42 @@ class PlaybackService : MediaSessionService() {
 
         exoPlayer = rawPlayer
 
+        val listenerWrappers = IdentityHashMap<Player.Listener, Player.Listener>()
+
         val wrappedPlayer = object : ForwardingPlayer(rawPlayer) {
-            override fun getAvailableCommands(): Player.Commands {
-                return super.getAvailableCommands().buildUpon()
+            private val forwardingSelf: ForwardingPlayer get() = this
+
+            private fun augmentCommands(commands: Player.Commands): Player.Commands {
+                return commands.buildUpon()
                     .add(Player.COMMAND_SEEK_TO_NEXT)
                     .add(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)
                     .add(Player.COMMAND_SEEK_TO_PREVIOUS)
                     .add(Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM)
                     .build()
+            }
+
+            override fun addListener(listener: Player.Listener) {
+                val proxy = listenerWrappers.getOrPut(listener) {
+                    object : Player.Listener by listener {
+                        override fun onAvailableCommandsChanged(availableCommands: Player.Commands) {
+                            listener.onAvailableCommandsChanged(augmentCommands(availableCommands))
+                        }
+
+                        override fun onEvents(player: Player, events: Player.Events) {
+                            listener.onEvents(forwardingSelf, events)
+                        }
+                    }
+                }
+                super.addListener(proxy)
+            }
+
+            override fun removeListener(listener: Player.Listener) {
+                val proxy = listenerWrappers.remove(listener) ?: listener
+                super.removeListener(proxy)
+            }
+
+            override fun getAvailableCommands(): Player.Commands {
+                return augmentCommands(super.getAvailableCommands())
             }
 
             override fun isCommandAvailable(command: Int): Boolean {
