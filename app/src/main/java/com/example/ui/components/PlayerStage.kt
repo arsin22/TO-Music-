@@ -27,6 +27,8 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -96,10 +98,15 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
@@ -112,7 +119,14 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.setProgress
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
@@ -120,6 +134,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.util.lerp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.model.EqPreset
 import com.example.data.model.RepeatMode
@@ -612,16 +627,14 @@ fun PlayerStage(
             )
         }
 
-        Spacer(modifier = Modifier.height(14.dp))
+        Spacer(modifier = Modifier.height(12.dp))
 
-        // Bespoke Monochrome Crystal Kinetic Acoustic SeekBar
+        // Cover-Adaptive Liquid Glass Capsule SeekBar
         SeekBarSection(
             fallbackDurationSec = activeTrack.durationSec,
+            coverFilePath = activeTrack.coverFilePath,
             progressFlow = progressFlow,
             isPlaying = isPlaying,
-            trackSeed = activeTrack.id,
-            thumbColor = colors.textStrong,
-            activeWaveColor = colors.textStrong,
             onSeek = onSeek
         )
 
@@ -1633,15 +1646,14 @@ private fun LiveLyricPreviewBanner(
 @Composable
 private fun SeekBarSection(
     fallbackDurationSec: Double,
+    coverFilePath: String?,
     progressFlow: StateFlow<PlaybackProgress>,
     isPlaying: Boolean,
-    trackSeed: String,
-    activeWaveColor: Color,
-    thumbColor: Color,
     onSeek: (Double) -> Unit
 ) {
     val colors = LocalAppColors.current
     val haptics = LocalAppHaptics.current
+    val reduceMotion = LocalReduceMotion.current
     val progress by progressFlow.collectAsStateWithLifecycle()
     val effectiveDuration = if (progress.durationSec > 0.0) progress.durationSec else fallbackDurationSec
     val maxSec = max(1f, effectiveDuration.toFloat())
@@ -1661,118 +1673,330 @@ private fun SeekBarSection(
     val remainingSec = (effectiveDuration - displayedTimeSec).coerceAtLeast(0.0)
     val fraction = (sliderValue / maxSec).coerceIn(0f, 1f)
 
-    val timeScale by animateFloatAsState(
-        targetValue = if (isDragging) 1.08f else 1f,
-        animationSpec = spring(dampingRatio = 0.72f, stiffness = 420f),
-        label = "seek_time_scale"
+    val coverPalette = rememberCoverSeekBarPalette(
+        coverFilePath = coverFilePath,
+        isDark = colors.isDark
     )
 
+    val capsuleHeight by animateDpAsState(
+        targetValue = if (isDragging) 42.dp else 36.dp,
+        animationSpec = spring(dampingRatio = 0.72f, stiffness = 420f),
+        label = "capsule_seek_height"
+    )
+
+    val liveAnim = rememberInfiniteTransition(label = "capsule_shimmer")
+    val shimmerSweep = if (isPlaying && !reduceMotion) {
+        liveAnim.animateFloat(
+            initialValue = -0.25f,
+            targetValue = 1.35f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 2400, easing = FastOutSlowInEasing)
+            ),
+            label = "capsule_shimmer_sweep"
+        )
+    } else null
+
+    val textMeasurer = rememberTextMeasurer()
+    val elapsedLabel = formatDuration(displayedTimeSec)
+    val rightLabel = if (showRemaining) "-${formatDuration(remainingSec)}" else formatDuration(effectiveDuration)
+
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-        Column(
+        BoxWithConstraints(
+            contentAlignment = Alignment.Center,
             modifier = Modifier
                 .fillMaxWidth()
-                .widthIn(max = 440.dp)
+                .widthIn(max = 420.dp)
+                .height(48.dp)
         ) {
-            BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-                val trackWidthPx = with(LocalDensity.current) { maxWidth.toPx().coerceAtLeast(1f) }
+            val trackWidthPx = with(LocalDensity.current) { maxWidth.toPx().coerceAtLeast(1f) }
+            val capsuleShape = CircleShape
 
-                SleekSlider(
-                    value = sliderValue,
-                    onValueChange = { newVal ->
-                        if (!isDragging) {
-                            haptics.tick()
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(capsuleHeight)
+                    .shadow(
+                        elevation = if (colors.isDark) 10.dp else 6.dp,
+                        shape = capsuleShape,
+                        ambientColor = coverPalette.startColor.copy(alpha = 0.25f),
+                        spotColor = Color.Black.copy(alpha = 0.36f)
+                    )
+                    .clip(capsuleShape)
+                    .semantics {
+                        progressBarRangeInfo = ProgressBarRangeInfo(sliderValue, 0f..maxSec)
+                        setProgress { targetValue ->
+                            onSeek(targetValue.coerceIn(0f, maxSec).toDouble())
+                            true
                         }
-                        val bucket = (newVal / 4f).roundToInt()
-                        if (bucket != lastTickBucket) {
-                            lastTickBucket = bucket
-                            haptics.tick()
-                        }
-                        isDragging = true
-                        dragValueSec = newVal
-                    },
-                    onValueChangeFinished = {
-                        haptics.tick()
-                        val target = dragValueSec.toDouble()
-                        isDragging = false
-                        onSeek(target)
-                    },
-                    valueRange = 0f..maxSec,
-                    thumbColor = thumbColor,
-                    activeTrackColor = activeWaveColor,
-                    inactiveTrackColor = colors.sliderInactive,
-                    isPlaying = isPlaying,
-                    trackSeed = trackSeed,
-                    modifier = Modifier.testTag("player_seek_slider")
-                )
-
-                // Floating Liquid Glass Scrubbing Lens Pill above crystal needle while dragging
-                androidx.compose.animation.AnimatedVisibility(
-                    visible = isDragging,
-                    enter = fadeIn(tween(120)) + scaleIn(initialScale = 0.78f),
-                    exit = fadeOut(tween(110)) + scaleOut(targetScale = 0.78f),
-                    modifier = Modifier
-                        .offset {
-                            val pillHalfPx = 28.dp.roundToPx()
-                            val x = (trackWidthPx * fraction - pillHalfPx)
-                                .roundToInt()
-                                .coerceIn(0, (trackWidthPx - pillHalfPx * 2).roundToInt().coerceAtLeast(0))
-                            IntOffset(x, (-30).dp.roundToPx())
-                        }
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .shadow(
-                                elevation = 8.dp,
-                                shape = CircleShape,
-                                ambientColor = Color.Black.copy(alpha = 0.35f)
-                            )
-                            .liquidGlass(shape = CircleShape, elevated = true, selected = true)
-                            .padding(horizontal = 10.dp, vertical = 4.dp)
-                    ) {
-                        Text(
-                            text = formatDuration(displayedTimeSec),
-                            fontFamily = JetBrainsMonoFontFamily,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = colors.textStrong
-                        )
                     }
+                    .pointerInput(maxSec, showRemaining) {
+                        val rightHitZonePx = 74.dp.toPx()
+                        val trackStartPx = 62.dp.toPx()
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = false)
+                            val downX = down.position.x
+                            val downY = down.position.y
+                            val w = size.width.toFloat().coerceAtLeast(1f)
+                            val trackEndPx = (w - 68.dp.toPx()).coerceAtLeast(trackStartPx + 1f)
+                            val inRightTimeZone = downX >= w - rightHitZonePx
+                            var didStartDrag = false
+                            var dragTarget = ((downX - trackStartPx) / (trackEndPx - trackStartPx)).coerceIn(0f, 1f) * maxSec
+
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                if (!change.pressed) {
+                                    change.consume()
+                                    if (didStartDrag) {
+                                        haptics.tick()
+                                        val target = dragValueSec.toDouble()
+                                        isDragging = false
+                                        onSeek(target)
+                                    } else if (inRightTimeZone) {
+                                        haptics.tick()
+                                        showRemaining = !showRemaining
+                                    } else {
+                                        haptics.tick()
+                                        onSeek(dragTarget.toDouble())
+                                    }
+                                    break
+                                }
+                                val dx = abs(change.position.x - downX)
+                                val dy = abs(change.position.y - downY)
+                                if (!didStartDrag && dy > viewConfiguration.touchSlop && dy > dx * 1.2f) {
+                                    break
+                                }
+                                if (dx > viewConfiguration.touchSlop) {
+                                    if (!didStartDrag) {
+                                        didStartDrag = true
+                                        isDragging = true
+                                        haptics.tick()
+                                    }
+                                    change.consume()
+                                    val f = ((change.position.x - trackStartPx) / (trackEndPx - trackStartPx)).coerceIn(0f, 1f)
+                                    dragTarget = f * maxSec
+                                    dragValueSec = dragTarget
+                                    val bucket = (dragTarget / 4f).roundToInt()
+                                    if (bucket != lastTickBucket) {
+                                        lastTickBucket = bucket
+                                        haptics.tick()
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    .testTag("player_seek_slider")
+            ) {
+                val outerPath = remember { Path() }
+                val fillPath = remember { Path() }
+                val baseChannelColor = if (colors.isDark) Color(0xFF0D0D12) else Color(0xFFECEEF4)
+                val endTintColor = coverPalette.trackTint
+                val rimTop = colors.glassRimTop
+                val rimBottom = colors.glassRimBottom
+                val uncoveredLeftTextColor = colors.textStrong
+                val uncoveredRightTextColor = colors.textMuted
+
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val w = size.width
+                    val h = size.height
+                    val centerY = h / 2f
+                    val r = h / 2f
+                    val corner = CornerRadius(r, r)
+
+                    outerPath.reset()
+                    outerPath.addRoundRect(RoundRect(0f, 0f, w, h, corner))
+
+                    // Sculpted translucent channel tinted softly at the right edge by the album art
+                    drawRoundRect(
+                        brush = Brush.horizontalGradient(
+                            colors = listOf(
+                                baseChannelColor,
+                                baseChannelColor,
+                                endTintColor.copy(alpha = if (colors.isDark) 0.90f else 0.72f)
+                            )
+                        ),
+                        size = size,
+                        cornerRadius = corner
+                    )
+
+                    val trackStartPx = 62.dp.toPx().coerceAtMost(w * 0.28f)
+                    val trackEndPx = (w - 68.dp.toPx()).coerceAtLeast(trackStartPx + 1f)
+                    val headX = lerp(trackStartPx, trackEndPx, fraction)
+                    val fillRightX = if (fraction >= 0.995f) {
+                        w
+                    } else {
+                        lerp(headX + h * 0.36f, w, ((fraction - 0.88f) / 0.12f).coerceIn(0f, 1f))
+                            .coerceIn(headX + h * 0.34f, w)
+                    }
+
+                    clipPath(outerPath) {
+                        // Soft colored ambient spill extending past the curved fill nose
+                        val glowRadius = h * 1.45f
+                        drawCircle(
+                            brush = Brush.radialGradient(
+                                colors = listOf(
+                                    coverPalette.endColor.copy(alpha = if (colors.isDark) 0.34f else 0.22f),
+                                    Color.Transparent
+                                ),
+                                center = Offset(fillRightX - h * 0.12f, centerY),
+                                radius = glowRadius
+                            ),
+                            radius = glowRadius,
+                            center = Offset(fillRightX - h * 0.12f, centerY)
+                        )
+
+                        // Curved luminous cover-art gradient fill pill
+                        fillPath.reset()
+                        fillPath.addRoundRect(
+                            RoundRect(
+                                left = 0f,
+                                top = 0f,
+                                right = fillRightX,
+                                bottom = h,
+                                cornerRadius = corner
+                            )
+                        )
+                        drawPath(
+                            path = fillPath,
+                            brush = Brush.horizontalGradient(
+                                colors = listOf(coverPalette.startColor, coverPalette.endColor),
+                                startX = 0f,
+                                endX = fillRightX
+                            )
+                        )
+
+                        // Subtle living glass shimmer + top catchlight inside filled fluid
+                        clipPath(fillPath) {
+                            drawRect(
+                                brush = Brush.verticalGradient(
+                                    colors = listOf(
+                                        Color.White.copy(alpha = 0.24f),
+                                        Color.Transparent
+                                    ),
+                                    startY = 0f,
+                                    endY = h * 0.48f
+                                )
+                            )
+                            val sweepVal = shimmerSweep?.value
+                            if (sweepVal != null && fillRightX > h) {
+                                val bandCenter = fillRightX * sweepVal
+                                val bandHalf = max(h * 0.9f, fillRightX * 0.22f)
+                                drawRect(
+                                    brush = Brush.horizontalGradient(
+                                        colors = listOf(
+                                            Color.Transparent,
+                                            Color.White.copy(alpha = 0.20f),
+                                            Color.Transparent
+                                        ),
+                                        startX = bandCenter - bandHalf,
+                                        endX = bandCenter + bandHalf
+                                    )
+                                )
+                            }
+                        }
+
+                        // Glowing vertical playhead pill (`|`)
+                        val barW = if (isDragging) 3.8.dp.toPx() else 3.dp.toPx()
+                        val barH = if (isDragging) h * 0.56f else h * 0.44f
+                        drawCircle(
+                            brush = Brush.radialGradient(
+                                colors = listOf(
+                                    Color.White.copy(alpha = 0.55f),
+                                    Color.Transparent
+                                ),
+                                center = Offset(headX, centerY),
+                                radius = barH * 0.85f
+                            ),
+                            radius = barH * 0.85f,
+                            center = Offset(headX, centerY)
+                        )
+                        drawRoundRect(
+                            color = Color.White,
+                            topLeft = Offset(headX - barW / 2f, centerY - barH / 2f),
+                            size = Size(barW, barH),
+                            cornerRadius = CornerRadius(barW / 2f, barW / 2f)
+                        )
+
+                        // Embedded crisp monospace timestamps with automatic dual-clip contrast
+                        val horizPad = 15.dp.toPx()
+                        val leftStyle = TextStyle(
+                            fontFamily = JetBrainsMonoFontFamily,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            shadow = Shadow(
+                                color = Color.Black.copy(alpha = 0.28f),
+                                offset = Offset(0f, 1f),
+                                blurRadius = 3f
+                            )
+                        )
+                        val rightStyle = TextStyle(
+                            fontFamily = JetBrainsMonoFontFamily,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                        val leftLayout = textMeasurer.measure(elapsedLabel, leftStyle)
+                        val rightLayout = textMeasurer.measure(rightLabel, rightStyle)
+
+                        val leftPos = Offset(horizPad, centerY - leftLayout.size.height / 2f)
+                        val rightPos = Offset(w - horizPad - rightLayout.size.width, centerY - rightLayout.size.height / 2f)
+
+                        // Pass 1: uncovered glass channel text
+                        drawText(leftLayout, color = uncoveredLeftTextColor, topLeft = leftPos)
+                        drawText(rightLayout, color = uncoveredRightTextColor, topLeft = rightPos)
+
+                        // Pass 2: crisp luminous white text wherever covered by the gradient pill
+                        clipRect(left = 0f, top = 0f, right = fillRightX, bottom = h) {
+                            drawText(leftLayout, color = Color.White, topLeft = leftPos)
+                            drawText(rightLayout, color = Color.White.copy(alpha = 0.92f), topLeft = rightPos)
+                        }
+                    }
+
+                    // Outer Liquid Glass 1dp specular bevel rim
+                    drawRoundRect(
+                        brush = Brush.verticalGradient(listOf(rimTop, rimBottom)),
+                        size = size,
+                        cornerRadius = corner,
+                        style = Stroke(width = 1.dp.toPx())
+                    )
                 }
             }
 
-            Row(
+            // Floating Liquid Glass Scrubbing Lens Pill above capsule while dragging
+            androidx.compose.animation.AnimatedVisibility(
+                visible = isDragging,
+                enter = fadeIn(tween(120)) + scaleIn(initialScale = 0.78f),
+                exit = fadeOut(tween(110)) + scaleOut(targetScale = 0.78f),
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 4.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = formatDuration(displayedTimeSec),
-                    fontFamily = JetBrainsMonoFontFamily,
-                    fontSize = 11.sp,
-                    fontWeight = if (isDragging) FontWeight.SemiBold else FontWeight.Medium,
-                    color = if (isDragging) colors.textStrong else colors.textMuted,
-                    modifier = Modifier.graphicsLayer {
-                        scaleX = timeScale
-                        scaleY = timeScale
+                    .align(Alignment.TopStart)
+                    .offset {
+                        val pillHalfPx = 28.dp.roundToPx()
+                        val startPx = 62.dp.toPx().coerceAtMost(trackWidthPx * 0.28f)
+                        val endPx = (trackWidthPx - 68.dp.toPx()).coerceAtLeast(startPx + 1f)
+                        val headX = lerp(startPx, endPx, fraction)
+                        val x = (headX - pillHalfPx)
+                            .roundToInt()
+                            .coerceIn(0, (trackWidthPx - pillHalfPx * 2).roundToInt().coerceAtLeast(0))
+                        IntOffset(x, (-30).dp.roundToPx())
                     }
-                )
-
-                Text(
-                    text = if (showRemaining) "-${formatDuration(remainingSec)}" else formatDuration(effectiveDuration),
-                    fontFamily = JetBrainsMonoFontFamily,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = if (isDragging) colors.textSecondary else colors.textMuted,
+            ) {
+                Box(
                     modifier = Modifier
-                        .clip(CircleShape)
-                        .clickable {
-                            haptics.tick()
-                            showRemaining = !showRemaining
-                        }
-                        .padding(horizontal = 6.dp, vertical = 2.dp)
-                )
+                        .shadow(
+                            elevation = 8.dp,
+                            shape = CircleShape,
+                            ambientColor = Color.Black.copy(alpha = 0.35f)
+                        )
+                        .liquidGlass(shape = CircleShape, elevated = true, selected = true)
+                        .padding(horizontal = 10.dp, vertical = 4.dp)
+                ) {
+                    Text(
+                        text = elapsedLabel,
+                        fontFamily = JetBrainsMonoFontFamily,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = colors.textStrong
+                    )
+                }
             }
         }
     }
@@ -1788,61 +2012,32 @@ fun SleekSlider(
     activeTrackColor: Color,
     inactiveTrackColor: Color,
     modifier: Modifier = Modifier,
+    coverFilePath: String? = null,
     isPlaying: Boolean = false,
-    trackSeed: String = "",
     onValueChangeFinished: (() -> Unit)? = null
 ) {
     val colors = LocalAppColors.current
     val reduceMotion = LocalReduceMotion.current
     val interactionSource = remember { MutableInteractionSource() }
     val isDragged by interactionSource.collectIsDraggedAsState()
-    val lensSize by animateDpAsState(
-        targetValue = if (isDragged) 24.dp else 11.dp,
-        animationSpec = spring(dampingRatio = 0.68f, stiffness = 420f),
-        label = "glass_lens_size"
+    val coverPalette = rememberCoverSeekBarPalette(
+        coverFilePath = coverFilePath,
+        isDark = colors.isDark
     )
-
-    val barHeights = remember(trackSeed) {
-        val h = trackSeed.hashCode()
-        val p1 = ((h and 0xFF) / 255f) * 6.28f
-        val p2 = (((h shr 8) and 0xFF) / 255f) * 6.28f
-        FloatArray(42) { i ->
-            val raw = abs(sin(i * 0.44f + p1) * cos(i * 0.19f + p2))
-            0.30f + 0.56f * raw
-        }
-    }
-
-    val liveAnim = rememberInfiniteTransition(label = "crystal_kinetic_seekbar")
-    val wavePhase = if (isPlaying && !reduceMotion) {
+    val trackHeight by animateDpAsState(
+        targetValue = if (isDragged) 20.dp else 15.dp,
+        animationSpec = spring(dampingRatio = 0.72f, stiffness = 420f),
+        label = "sleek_capsule_height"
+    )
+    val liveAnim = rememberInfiniteTransition(label = "sleek_capsule_shimmer")
+    val shimmerSweep = if (isPlaying && !reduceMotion) {
         liveAnim.animateFloat(
-            initialValue = 0f,
-            targetValue = (2.0 * kotlin.math.PI).toFloat(),
+            initialValue = -0.25f,
+            targetValue = 1.35f,
             animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 2200, easing = LinearEasing)
+                animation = tween(durationMillis = 2400, easing = FastOutSlowInEasing)
             ),
-            label = "wave_phase"
-        )
-    } else null
-
-    val shimmerPos = if (isPlaying && !reduceMotion) {
-        liveAnim.animateFloat(
-            initialValue = -0.18f,
-            targetValue = 1.24f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 2050, easing = FastOutSlowInEasing)
-            ),
-            label = "shimmer_sweep"
-        )
-    } else null
-
-    val pulseProgress = if (isPlaying && !reduceMotion) {
-        liveAnim.animateFloat(
-            initialValue = 0f,
-            targetValue = 1f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 1500, easing = CubicBezierEasing(0.16f, 1f, 0.3f, 1f))
-            ),
-            label = "kinetic_pulse_ring"
+            label = "sleek_shimmer_sweep"
         )
     } else null
 
@@ -1853,157 +2048,78 @@ fun SleekSlider(
         valueRange = valueRange,
         interactionSource = interactionSource,
         thumb = {
-            // Crystal droplet node that blooms into a Liquid Glass refractive lens when scrubbing
+            val pillH = if (isDragged) 14.dp else 10.dp
             Box(
-                contentAlignment = Alignment.Center,
                 modifier = Modifier
-                    .size(lensSize)
+                    .size(width = if (isDragged) 4.dp else 3.dp, height = pillH)
                     .shadow(
-                        elevation = if (isDragged) 10.dp else 4.dp,
+                        elevation = 4.dp,
                         shape = CircleShape,
-                        ambientColor = Color.Black.copy(alpha = 0.42f),
-                        spotColor = Color.Black.copy(alpha = 0.42f)
+                        ambientColor = Color.White.copy(alpha = 0.5f)
                     )
                     .clip(CircleShape)
-                    .background(
-                        Brush.verticalGradient(
-                            if (isDragged) {
-                                listOf(
-                                    Color.White.copy(alpha = if (colors.isDark) 0.48f else 0.98f),
-                                    Color.White.copy(alpha = if (colors.isDark) 0.16f else 0.78f)
-                                )
-                            } else {
-                                listOf(thumbColor, thumbColor.copy(alpha = 0.88f))
-                            }
-                        )
-                    )
-                    .border(
-                        width = if (isDragged) 1.35.dp else 1.dp,
-                        brush = Brush.verticalGradient(
-                            listOf(
-                                Color.White.copy(alpha = if (colors.isDark) 0.94f else 1f),
-                                if (colors.isDark) Color.White.copy(alpha = 0.28f) else Color(0xFF14141A).copy(alpha = 0.22f)
-                            )
-                        ),
-                        shape = CircleShape
-                    )
-            ) {
-                if (isDragged) {
-                    Box(
-                        modifier = Modifier
-                            .size(6.dp)
-                            .clip(CircleShape)
-                            .background(thumbColor)
-                    )
-                }
-            }
+                    .background(Color.White)
+            )
         },
         track = { sliderState ->
             val span = (sliderState.valueRange.endInclusive - sliderState.valueRange.start).coerceAtLeast(1e-4f)
             val fraction = ((sliderState.value - sliderState.valueRange.start) / span).coerceIn(0f, 1f)
             val rimTop = colors.glassRimTop
+            val rimBottom = colors.glassRimBottom
+            val outerPath = remember { Path() }
+            val startCol = if (coverFilePath != null) coverPalette.startColor else activeTrackColor
+            val endCol = if (coverFilePath != null) coverPalette.endColor else activeTrackColor.copy(alpha = 0.78f)
 
             Canvas(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(38.dp)
+                    .height(26.dp)
             ) {
-                val count = barHeights.size
-                val centerY = size.height / 2f
-                val maxBarH = size.height * 0.76f
-                val step = if (count > 1) size.width / count.toFloat() else size.width
-                val barW = (step * 0.56f).coerceIn(2.dp.toPx(), 4.2.dp.toPx())
-                val barCorner = CornerRadius(barW / 2f, barW / 2f)
+                val hPx = trackHeight.toPx()
+                val topY = (size.height - hPx) / 2f
+                val corner = CornerRadius(hPx / 2f, hPx / 2f)
+                val fillW = (size.width * fraction).coerceIn(if (fraction > 0f) hPx else 0f, size.width)
 
-                val phaseVal = wavePhase?.value ?: 0f
-                val shimmerVal = shimmerPos?.value ?: -1f
-                val pulseVal = pulseProgress?.value ?: 0f
-                val activeIdx = fraction * (count - 1f)
-                val shimmerCenter = shimmerVal * max(0.14f, fraction)
+                outerPath.reset()
+                outerPath.addRoundRect(RoundRect(0f, topY, size.width, topY + hPx, corner))
 
-                for (i in 0 until count) {
-                    val barFrac = i / (count - 1f)
-                    val played = barFrac <= fraction
-                    val cx = i * step + step * 0.5f
-
-                    val liveWave = if (isPlaying && !reduceMotion) {
-                        sin(phaseVal - i * 0.45f) * 0.16f + cos(phaseVal * 2f + i * 0.72f) * 0.08f
-                    } else 0f
-                    val dist = abs(i - activeIdx)
-                    val nearBoost = when {
-                        isDragged -> max(0f, 1f - dist / 4.2f) * 0.34f
-                        isPlaying && !reduceMotion -> max(0f, 1f - dist / 3.0f) * 0.16f
-                        else -> 0f
-                    }
-                    val shimmerBoost = if (isPlaying && played && !reduceMotion) {
-                        max(0f, 1f - abs(barFrac - shimmerCenter) / 0.10f)
-                    } else 0f
-
-                    val normH = (barHeights[i] + liveWave + nearBoost + shimmerBoost * 0.14f).coerceIn(0.18f, 1.0f)
-                    val barH = (normH * maxBarH).coerceAtLeast(4.dp.toPx())
-                    val topY = centerY - barH / 2f
-                    val leftX = cx - barW / 2f
-
-                    if (played) {
-                        if (shimmerBoost > 0.22f) {
+                drawRoundRect(
+                    color = inactiveTrackColor,
+                    topLeft = Offset(0f, topY),
+                    size = Size(size.width, hPx),
+                    cornerRadius = corner
+                )
+                clipPath(outerPath) {
+                    if (fillW > 1f) {
+                        drawRoundRect(
+                            brush = Brush.horizontalGradient(listOf(startCol, endCol), endX = fillW),
+                            topLeft = Offset(0f, topY),
+                            size = Size(fillW, hPx),
+                            cornerRadius = corner
+                        )
+                        val sweepVal = shimmerSweep?.value
+                        if (sweepVal != null && fillW > hPx) {
+                            val cx = fillW * sweepVal
+                            val half = max(hPx, fillW * 0.22f)
                             drawRoundRect(
-                                color = activeTrackColor.copy(alpha = 0.24f * shimmerBoost),
-                                topLeft = Offset(leftX - 1.dp.toPx(), topY - 1.5.dp.toPx()),
-                                size = Size(barW + 2.dp.toPx(), barH + 3.dp.toPx()),
-                                cornerRadius = barCorner
+                                brush = Brush.horizontalGradient(
+                                    listOf(Color.Transparent, Color.White.copy(alpha = 0.22f), Color.Transparent),
+                                    startX = cx - half,
+                                    endX = cx + half
+                                ),
+                                topLeft = Offset(0f, topY),
+                                size = Size(fillW, hPx),
+                                cornerRadius = corner
                             )
                         }
-                        drawRoundRect(
-                            brush = Brush.verticalGradient(
-                                listOf(
-                                    activeTrackColor,
-                                    activeTrackColor.copy(alpha = (0.76f + 0.24f * shimmerBoost).coerceIn(0f, 1f))
-                                )
-                            ),
-                            topLeft = Offset(leftX, topY),
-                            size = Size(barW, barH),
-                            cornerRadius = barCorner
-                        )
-                    } else {
-                        drawRoundRect(
-                            color = inactiveTrackColor,
-                            topLeft = Offset(leftX, topY),
-                            size = Size(barW, barH),
-                            cornerRadius = barCorner
-                        )
-                        drawRoundRect(
-                            color = rimTop.copy(alpha = if (colors.isDark) 0.16f else 0.42f),
-                            topLeft = Offset(leftX, topY),
-                            size = Size(barW, (barH * 0.28f).coerceAtLeast(2f)),
-                            cornerRadius = barCorner
-                        )
                     }
                 }
-
-                // Active Kinetic Playhead Needle + Concentric Glass Pulse Ring
-                val headX = (size.width * fraction).coerceIn(2.dp.toPx(), size.width - 2.dp.toPx())
-                if (isPlaying && !isDragged && !reduceMotion) {
-                    drawCircle(
-                        color = activeTrackColor.copy(alpha = (1f - pulseVal) * 0.56f),
-                        radius = 6.dp.toPx() + pulseVal * 12.dp.toPx(),
-                        center = Offset(headX, centerY),
-                        style = Stroke(width = 1.4.dp.toPx())
-                    )
-                }
-
-                val needleW = if (isDragged) 4.dp.toPx() else 3.dp.toPx()
-                val needleH = if (isDragged) 30.dp.toPx() else 24.dp.toPx()
                 drawRoundRect(
-                    color = activeTrackColor.copy(alpha = 0.24f),
-                    topLeft = Offset(headX - needleW * 0.9f, centerY - needleH / 2f - 1.dp.toPx()),
-                    size = Size(needleW * 1.8f, needleH + 2.dp.toPx()),
-                    cornerRadius = CornerRadius(needleW, needleW)
-                )
-                drawRoundRect(
-                    color = activeTrackColor,
-                    topLeft = Offset(headX - needleW / 2f, centerY - needleH / 2f),
-                    size = Size(needleW, needleH),
-                    cornerRadius = CornerRadius(needleW / 2f, needleW / 2f)
+                    brush = Brush.verticalGradient(listOf(rimTop, rimBottom)),
+                    topLeft = Offset(0f, topY),
+                    size = Size(size.width, hPx),
+                    cornerRadius = corner,
+                    style = Stroke(width = 1.dp.toPx())
                 )
             }
         },
