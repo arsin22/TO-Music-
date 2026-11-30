@@ -1,17 +1,14 @@
 package com.example.ui.components
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode as AnimRepeatMode
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -23,6 +20,7 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
@@ -45,6 +43,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -55,6 +55,7 @@ import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Pause
@@ -80,6 +81,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -88,12 +90,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
@@ -120,12 +121,12 @@ import com.example.ui.PlaybackProgress
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.LocalAppColors
 import com.example.ui.theme.LocalStrings
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
-import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.max
-import kotlin.math.sin
+import kotlin.math.roundToInt
 
 @Composable
 fun PlayerStage(
@@ -216,38 +217,11 @@ fun PlayerStage(
     }
 
     var showSleepMenu by remember { mutableStateOf(false) }
-    val targetAccentA = remember(activeTrack.accentHue, colors.isDark, neutralBackground) {
-        if (neutralBackground) {
-            colors.textMuted
-        } else {
-            Color.hsl(
-                activeTrack.accentHue.toFloat(),
-                if (colors.isDark) 0.72f else 0.62f,
-                if (colors.isDark) 0.56f else 0.48f
-            )
-        }
+    var isQueueExpanded by remember { mutableStateOf(false) }
+
+    BackHandler(enabled = isFullScreen && isQueueExpanded) {
+        isQueueExpanded = false
     }
-    val targetAccentB = remember(activeTrack.accentHue, colors.isDark, neutralBackground) {
-        if (neutralBackground) {
-            colors.textStrong
-        } else {
-            Color.hsl(
-                ((activeTrack.accentHue + 28) % 360).toFloat(),
-                0.76f,
-                if (colors.isDark) 0.66f else 0.46f
-            )
-        }
-    }
-    val accentA by animateColorAsState(
-        targetValue = targetAccentA,
-        animationSpec = tween(durationMillis = 480, easing = FastOutSlowInEasing),
-        label = "player_accent_a"
-    )
-    val accentB by animateColorAsState(
-        targetValue = targetAccentB,
-        animationSpec = tween(durationMillis = 480, easing = FastOutSlowInEasing),
-        label = "player_accent_b"
-    )
 
     val containerModifier = if (isFullScreen) {
         modifier
@@ -258,8 +232,8 @@ fun PlayerStage(
                     Modifier.background(
                         Brush.verticalGradient(
                             colors = listOf(
-                                accentA.copy(alpha = if (isPlaying) 0.24f else 0.14f),
-                                colors.sheetBackground.copy(alpha = 0.94f),
+                                if (colors.isDark) Color.White.copy(alpha = 0.065f) else Color.White.copy(alpha = 0.55f),
+                                colors.sheetBackground.copy(alpha = 0.96f),
                                 colors.sheetBackground
                             )
                         )
@@ -279,20 +253,210 @@ fun PlayerStage(
         modifier
             .fillMaxSize()
             .liquidGlass(shape = RoundedCornerShape(28.dp), elevated = true)
-            .then(
-                if (!neutralBackground) {
-                    Modifier.background(
-                        Brush.verticalGradient(
-                            colors = listOf(
-                                accentA.copy(alpha = if (isPlaying) 0.16f else 0.08f),
-                                Color.Transparent
-                            )
-                        )
+    }
+
+    if (isFullScreen && isQueueExpanded && upNextTracks.isNotEmpty()) {
+        Column(
+            modifier = containerModifier
+                .padding(horizontal = 20.dp, vertical = 10.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            // Compact Morphing Now Playing Header Strip
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .liquidGlass(shape = RoundedCornerShape(24.dp), elevated = true)
+                    .clickable {
+                        haptics.tap()
+                        isQueueExpanded = false
+                    }
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                TrackArtwork(
+                    title = activeTrack.title,
+                    coverFilePath = activeTrack.coverFilePath,
+                    accentHue = activeTrack.accentHue,
+                    size = ArtworkSize.SM,
+                    isPlaying = isPlaying
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = activeTrack.title,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = colors.textStrong,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
-                } else {
-                    Modifier
+                    Text(
+                        text = activeTrack.artist,
+                        fontSize = 11.sp,
+                        color = colors.textMuted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
-            )
+
+                val stripPlayInteraction = remember { MutableInteractionSource() }
+                val stripPlayCorner by animateDpAsState(
+                    targetValue = if (isPlaying) 13.dp else 21.dp,
+                    animationSpec = if (reduceMotion) tween(140) else spring(
+                        dampingRatio = 0.70f,
+                        stiffness = 420f
+                    ),
+                    label = "strip_play_corner"
+                )
+                IconButton(
+                    onClick = {
+                        haptics.tap()
+                        onTogglePlay()
+                    },
+                    interactionSource = stripPlayInteraction,
+                    modifier = Modifier
+                        .size(42.dp)
+                        .springPressScale(stripPlayInteraction, 0.90f)
+                        .clip(RoundedCornerShape(stripPlayCorner))
+                        .background(colors.primaryBtnBg)
+                ) {
+                    Icon(
+                        imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                        contentDescription = if (isPlaying) s.pauseDesc else s.playDesc,
+                        tint = colors.primaryBtnFg,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+
+                val collapseQueueInteraction = remember { MutableInteractionSource() }
+                IconButton(
+                    onClick = {
+                        haptics.tap()
+                        isQueueExpanded = false
+                    },
+                    interactionSource = collapseQueueInteraction,
+                    modifier = Modifier
+                        .size(40.dp)
+                        .springPressScale(collapseQueueInteraction, 0.90f)
+                        .liquidGlass(shape = CircleShape, elevated = true)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.KeyboardArrowDown,
+                        contentDescription = s.close,
+                        tint = colors.textStrong,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(14.dp))
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 4.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = if (manualQueueCount > 0) s.customQueueTitle else s.upNextTitle,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = colors.textStrong
+                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (manualQueueCount > 0) {
+                        Text(
+                            text = s.clearQueue,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = colors.textStrong,
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .clickable {
+                                    haptics.tap()
+                                    onClearManualQueue()
+                                }
+                                .padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
+                    Text(
+                        text = s.tracksCount(upNextTracks.size),
+                        fontFamily = JetBrainsMonoFontFamily,
+                        fontSize = 11.sp,
+                        color = colors.textMuted
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            LazyColumn(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                items(upNextTracks, key = { it.id }) { item ->
+                    val rowInteraction = remember(item.id) { MutableInteractionSource() }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 56.dp)
+                            .springPressScale(rowInteraction, 0.98f)
+                            .liquidGlass(shape = RoundedCornerShape(18.dp))
+                            .clickable(
+                                interactionSource = rowInteraction,
+                                indication = ripple(),
+                                onClick = {
+                                    haptics.tap()
+                                    onSelectTrack(item)
+                                }
+                            )
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        TrackArtwork(
+                            title = item.title,
+                            coverFilePath = item.coverFilePath,
+                            accentHue = item.accentHue,
+                            size = ArtworkSize.SM,
+                            isPlaying = false
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = item.title,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = colors.textStrong,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = item.artist,
+                                fontSize = 11.sp,
+                                color = colors.textMuted,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                            Text(
+                                text = formatDuration(item.durationSec),
+                                fontFamily = JetBrainsMonoFontFamily,
+                                fontSize = 11.sp,
+                                color = colors.textSubtle
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        return
     }
 
     val scrollState = rememberScrollState()
@@ -445,7 +609,7 @@ fun PlayerStage(
 
         Spacer(modifier = Modifier.height(if (isFullScreen) 20.dp else 14.dp))
 
-        // Interactive 1:1 Horizontal Artwork Carousel with Breathing Glow
+        // Interactive 1:1 Horizontal Artwork Carousel (zero-jump swipe)
         ArtworkCarouselStage(
             activeTrack = activeTrack,
             prevTrack = prevTrack,
@@ -453,7 +617,6 @@ fun PlayerStage(
             isPlaying = isPlaying,
             reduceMotion = reduceMotion,
             neutralBackground = neutralBackground,
-            accentA = accentA,
             onNext = onNext,
             onPrev = onPrev
         )
@@ -523,14 +686,12 @@ fun PlayerStage(
 
         Spacer(modifier = Modifier.height(14.dp))
 
-        // Wavy / Liquid SeekBar (scoped progress collection)
+        // Bespoke Monochrome Liquid-Glass SeekBar (scoped progress collection)
         SeekBarSection(
             fallbackDurationSec = activeTrack.durationSec,
             progressFlow = progressFlow,
-            isPlaying = isPlaying,
-            reduceMotion = reduceMotion,
-            activeWaveColor = if (neutralBackground) colors.textStrong else accentB,
             thumbColor = colors.textStrong,
+            activeWaveColor = colors.textStrong,
             onSeek = onSeek
         )
 
@@ -758,10 +919,7 @@ fun PlayerStage(
                             }
                             .then(
                                 if (activeTrack.isFavorite) {
-                                    Modifier.liquidGlass(
-                                        shape = CircleShape,
-                                        highlightTint = colors.accentRose
-                                    )
+                                    Modifier.liquidGlass(shape = CircleShape, selected = true)
                                 } else {
                                     Modifier.clip(CircleShape)
                                 }
@@ -771,7 +929,7 @@ fun PlayerStage(
                         Icon(
                             imageVector = if (activeTrack.isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
                             contentDescription = if (activeTrack.isFavorite) s.removeFromFavorites else s.addToFavorites,
-                            tint = if (activeTrack.isFavorite) colors.accentRoseText else colors.textMuted,
+                            tint = if (activeTrack.isFavorite) colors.textStrong else colors.textMuted,
                             modifier = Modifier.size(20.dp)
                         )
                     }
@@ -833,23 +991,56 @@ fun PlayerStage(
             )
         }
 
-        // Up Next Queue
+        // Up Next Queue (interactive expandable Liquid Glass panel)
         if (upNextTracks.isNotEmpty()) {
             Spacer(modifier = Modifier.height(18.dp))
             HorizontalDivider(color = colors.hairlineDivider)
-            Spacer(modifier = Modifier.height(14.dp))
+            Spacer(modifier = Modifier.height(12.dp))
 
+            val queueHeaderInteraction = remember { MutableInteractionSource() }
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .then(
+                        if (isFullScreen) {
+                            Modifier
+                                .springPressScale(queueHeaderInteraction, 0.98f)
+                                .liquidGlass(shape = RoundedCornerShape(18.dp), elevated = true)
+                                .clickable(
+                                    interactionSource = queueHeaderInteraction,
+                                    indication = ripple(),
+                                    onClick = {
+                                        haptics.tap()
+                                        isQueueExpanded = true
+                                    }
+                                )
+                                .padding(horizontal = 14.dp, vertical = 10.dp)
+                        } else {
+                            Modifier.padding(vertical = 2.dp)
+                        }
+                    ),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = if (manualQueueCount > 0) s.customQueueTitle else s.upNextTitle,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = colors.textSecondary
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    if (isFullScreen) {
+                        Icon(
+                            imageVector = Icons.Rounded.KeyboardArrowUp,
+                            contentDescription = null,
+                            tint = colors.textStrong,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    Text(
+                        text = if (manualQueueCount > 0) s.customQueueTitle else s.upNextTitle,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = colors.textStrong
+                    )
+                }
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalAlignment = Alignment.CenterVertically
@@ -942,7 +1133,6 @@ private fun ArtworkCarouselStage(
     isPlaying: Boolean,
     reduceMotion: Boolean,
     neutralBackground: Boolean,
-    accentA: Color,
     onNext: () -> Unit,
     onPrev: () -> Unit
 ) {
@@ -958,33 +1148,31 @@ private fun ArtworkCarouselStage(
         ),
         label = "artwork_scale"
     )
-    val glowPresence by animateFloatAsState(
-        targetValue = if (isPlaying && !neutralBackground) 1f else 0f,
-        animationSpec = tween(durationMillis = 460, easing = FastOutSlowInEasing),
-        label = "artwork_glow_presence"
-    )
-    val glowPulse = if (glowPresence > 0.01f && !reduceMotion) {
-        val glowTransition = rememberInfiniteTransition(label = "art_glow")
-        val pulse by glowTransition.animateFloat(
-            initialValue = if (colors.isDark) 0.28f else 0.20f,
-            targetValue = if (colors.isDark) 0.46f else 0.34f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(2200, easing = FastOutSlowInEasing),
-                repeatMode = AnimRepeatMode.Reverse
-            ),
-            label = "glow_alpha"
-        )
-        pulse
-    } else if (glowPresence > 0.01f) {
-        0.26f
-    } else {
-        0f
-    }
 
     val dragOffsetPx = remember { Animatable(0f) }
+    var swipedToTrackId by remember { mutableStateOf<String?>(null) }
 
-    LaunchedEffect(activeTrack.id) {
-        dragOffsetPx.snapTo(0f)
+    // Synchronous land-detection: prevents ANY 1-frame jump or double-fade after swipe completes
+    val swipedLanded = swipedToTrackId != null && swipedToTrackId == activeTrack.id
+    val isAwaitingSwipeSwitch = swipedToTrackId != null && swipedToTrackId != activeTrack.id
+
+    LaunchedEffect(activeTrack.id, swipedLanded) {
+        if (dragOffsetPx.value != 0f && !isAwaitingSwipeSwitch) {
+            dragOffsetPx.snapTo(0f)
+        }
+        if (swipedLanded) {
+            swipedToTrackId = null
+        }
+    }
+
+    LaunchedEffect(swipedToTrackId) {
+        if (swipedToTrackId != null) {
+            delay(480L)
+            if (swipedToTrackId != null) {
+                swipedToTrackId = null
+                dragOffsetPx.snapTo(0f)
+            }
+        }
     }
 
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
@@ -997,30 +1185,34 @@ private fun ArtworkCarouselStage(
                     val widthPx = size.width.toFloat().coerceAtLeast(300f)
                     detectHorizontalDragGestures(
                         onHorizontalDrag = { _, dragAmount ->
+                            if (swipedToTrackId != null) return@detectHorizontalDragGestures
                             scope.launch {
                                 val nextVal = (dragOffsetPx.value + dragAmount).coerceIn(-widthPx, widthPx)
                                 dragOffsetPx.snapTo(nextVal)
                             }
                         },
                         onDragEnd = {
+                            if (swipedToTrackId != null) return@detectHorizontalDragGestures
                             val current = dragOffsetPx.value
-                            val threshold = widthPx * 0.22f
+                            val threshold = widthPx * 0.20f
                             scope.launch {
                                 when {
                                     current < -threshold && nextTrack != null -> {
                                         haptics.tick()
                                         dragOffsetPx.animateTo(
                                             targetValue = -widthPx,
-                                            animationSpec = tween(180, easing = FastOutSlowInEasing)
+                                            animationSpec = tween(170, easing = FastOutSlowInEasing)
                                         )
+                                        swipedToTrackId = nextTrack.id
                                         onNext()
                                     }
                                     current > threshold && prevTrack != null -> {
                                         haptics.tick()
                                         dragOffsetPx.animateTo(
                                             targetValue = widthPx,
-                                            animationSpec = tween(180, easing = FastOutSlowInEasing)
+                                            animationSpec = tween(170, easing = FastOutSlowInEasing)
                                         )
+                                        swipedToTrackId = prevTrack.id
                                         onPrev()
                                     }
                                     else -> {
@@ -1036,6 +1228,7 @@ private fun ArtworkCarouselStage(
                             }
                         },
                         onDragCancel = {
+                            if (swipedToTrackId != null) return@detectHorizontalDragGestures
                             scope.launch {
                                 dragOffsetPx.animateTo(
                                     targetValue = 0f,
@@ -1050,24 +1243,21 @@ private fun ArtworkCarouselStage(
                 }
         ) {
             val containerWidthPx = with(LocalDensity.current) { maxWidth.toPx().coerceAtLeast(320f) }
-            val offset = dragOffsetPx.value
+            val offset = if (swipedLanded) 0f else dragOffsetPx.value
             val swipeProgress = (offset / containerWidthPx).coerceIn(-1f, 1f)
 
-            if (glowPresence > 0.01f) {
+            // Neutral monochrome glass halo behind artwork (zero purple/hue)
+            if (!neutralBackground) {
                 Box(
                     modifier = Modifier
-                        .size(292.dp)
+                        .size(286.dp)
                         .graphicsLayer {
-                            alpha = glowPulse * glowPresence * (1f - abs(swipeProgress) * 0.5f)
-                            val haloScale = 0.92f + 0.08f * glowPresence
-                            scaleX = haloScale
-                            scaleY = haloScale
+                            alpha = (if (isPlaying) 0.9f else 0.5f) * (1f - abs(swipeProgress) * 0.4f)
                         }
                         .background(
                             Brush.radialGradient(
                                 colors = listOf(
-                                    accentA.copy(alpha = 0.68f),
-                                    accentA.copy(alpha = 0.20f),
+                                    if (colors.isDark) Color.White.copy(alpha = 0.08f) else Color.White.copy(alpha = 0.65f),
                                     Color.Transparent
                                 )
                             )
@@ -1075,8 +1265,8 @@ private fun ArtworkCarouselStage(
                 )
             }
 
-            // Incoming Prev Track (when swiping right)
-            if (offset > 2f && prevTrack != null) {
+            // Incoming Prev Track (when swiping right) — exact 1.0x width spacing so it lands dead-center at 0px
+            if (offset > 1f && prevTrack != null) {
                 val p = abs(swipeProgress)
                 TrackArtwork(
                     title = prevTrack.title,
@@ -1085,17 +1275,17 @@ private fun ArtworkCarouselStage(
                     size = ArtworkSize.LG,
                     isPlaying = false,
                     modifier = Modifier.graphicsLayer {
-                        translationX = offset - containerWidthPx * 0.88f
-                        val s = 0.84f + 0.14f * p
+                        translationX = offset - containerWidthPx
+                        val s = 0.86f + (artScale - 0.86f) * p
                         scaleX = s
                         scaleY = s
-                        alpha = (0.35f + 0.65f * p).coerceIn(0f, 1f)
+                        alpha = (0.45f + 0.55f * p).coerceIn(0f, 1f)
                     }
                 )
             }
 
-            // Incoming Next Track (when swiping left)
-            if (offset < -2f && nextTrack != null) {
+            // Incoming Next Track (when swiping left) — exact 1.0x width spacing so it lands dead-center at 0px
+            if (offset < -1f && nextTrack != null) {
                 val p = abs(swipeProgress)
                 TrackArtwork(
                     title = nextTrack.title,
@@ -1104,38 +1294,49 @@ private fun ArtworkCarouselStage(
                     size = ArtworkSize.LG,
                     isPlaying = false,
                     modifier = Modifier.graphicsLayer {
-                        translationX = offset + containerWidthPx * 0.88f
-                        val s = 0.84f + 0.14f * p
+                        translationX = offset + containerWidthPx
+                        val s = 0.86f + (artScale - 0.86f) * p
                         scaleX = s
                         scaleY = s
-                        alpha = (0.35f + 0.65f * p).coerceIn(0f, 1f)
+                        alpha = (0.45f + 0.55f * p).coerceIn(0f, 1f)
                     }
                 )
             }
 
-            // Current Active Artwork
-            AnimatedContent(
-                targetState = activeTrack,
-                transitionSpec = {
-                    (fadeIn(tween(220)) + scaleIn(initialScale = 0.94f, animationSpec = tween(240, easing = FastOutSlowInEasing))) togetherWith
-                        (fadeOut(tween(150)) + scaleOut(targetScale = 0.94f, animationSpec = tween(150)))
-                },
-                label = "artwork_switch"
-            ) { track ->
-                TrackArtwork(
-                    title = track.title,
-                    coverFilePath = track.coverFilePath,
-                    accentHue = track.accentHue,
-                    size = ArtworkSize.LG,
-                    isPlaying = isPlaying,
-                    modifier = Modifier.graphicsLayer {
-                        translationX = offset
-                        val dragScale = 1f - abs(swipeProgress) * 0.10f
-                        scaleX = artScale * dragScale
-                        scaleY = artScale * dragScale
-                        alpha = (1f - abs(swipeProgress) * 0.24f).coerceIn(0.4f, 1f)
-                    }
-                )
+            // Current Active Artwork (skip crossfade/scale when landing directly from a swipe)
+            if (!isAwaitingSwipeSwitch) {
+                AnimatedContent(
+                    targetState = activeTrack,
+                    transitionSpec = {
+                        if (swipedLanded || targetState.id == swipedToTrackId) {
+                            EnterTransition.None togetherWith ExitTransition.None
+                        } else {
+                            (fadeIn(tween(200)) + scaleIn(
+                                initialScale = 0.94f,
+                                animationSpec = tween(220, easing = FastOutSlowInEasing)
+                            )) togetherWith (fadeOut(tween(140)) + scaleOut(
+                                targetScale = 0.94f,
+                                animationSpec = tween(140)
+                            ))
+                        }
+                    },
+                    label = "artwork_switch"
+                ) { track ->
+                    TrackArtwork(
+                        title = track.title,
+                        coverFilePath = track.coverFilePath,
+                        accentHue = track.accentHue,
+                        size = ArtworkSize.LG,
+                        isPlaying = isPlaying,
+                        modifier = Modifier.graphicsLayer {
+                            translationX = offset
+                            val dragScale = 1f - abs(swipeProgress) * 0.12f
+                            scaleX = artScale * dragScale
+                            scaleY = artScale * dragScale
+                            alpha = (1f - abs(swipeProgress) * 0.35f).coerceIn(0f, 1f)
+                        }
+                    )
+                }
             }
         }
     }
@@ -1194,8 +1395,6 @@ private fun LiveLyricPreviewBanner(
 private fun SeekBarSection(
     fallbackDurationSec: Double,
     progressFlow: StateFlow<PlaybackProgress>,
-    isPlaying: Boolean,
-    reduceMotion: Boolean,
     activeWaveColor: Color,
     thumbColor: Color,
     onSeek: (Double) -> Unit
@@ -1209,6 +1408,7 @@ private fun SeekBarSection(
 
     var isDragging by remember { mutableStateOf(false) }
     var dragValueSec by remember { mutableFloatStateOf(0f) }
+    var lastTickBucket by remember { mutableIntStateOf(-1) }
 
     val sliderValue = if (isDragging) {
         dragValueSec.coerceIn(0f, maxSec)
@@ -1229,6 +1429,11 @@ private fun SeekBarSection(
                     if (!isDragging) {
                         haptics.tick()
                     }
+                    val bucket = (newVal / 4f).roundToInt()
+                    if (bucket != lastTickBucket) {
+                        lastTickBucket = bucket
+                        haptics.tick()
+                    }
                     isDragging = true
                     dragValueSec = newVal
                 },
@@ -1242,7 +1447,6 @@ private fun SeekBarSection(
                 thumbColor = thumbColor,
                 activeTrackColor = activeWaveColor,
                 inactiveTrackColor = colors.sliderInactive,
-                animateWave = isPlaying && !reduceMotion,
                 modifier = Modifier.testTag("player_seek_slider")
             )
             Row(
@@ -1278,36 +1482,26 @@ fun SleekSlider(
     activeTrackColor: Color,
     inactiveTrackColor: Color,
     modifier: Modifier = Modifier,
-    animateWave: Boolean = false,
     onValueChangeFinished: (() -> Unit)? = null
 ) {
+    val colors = LocalAppColors.current
     val interactionSource = remember { MutableInteractionSource() }
     val isDragged by interactionSource.collectIsDraggedAsState()
-    val thumbScale by animateFloatAsState(
-        targetValue = if (isDragged) 1.28f else 1f,
-        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
-        label = "slider_thumb_scale"
+    val trackHeight by animateDpAsState(
+        targetValue = if (isDragged) 9.dp else 6.dp,
+        animationSpec = spring(dampingRatio = 0.72f, stiffness = 420f),
+        label = "glass_track_height"
     )
-    val waveAmpFactor by animateFloatAsState(
-        targetValue = if (animateWave && !isDragged) 1f else 0f,
-        animationSpec = tween(durationMillis = 360, easing = FastOutSlowInEasing),
-        label = "wave_amplitude"
+    val thumbWidth by animateDpAsState(
+        targetValue = if (isDragged) 14.dp else 9.dp,
+        animationSpec = spring(dampingRatio = 0.72f, stiffness = 420f),
+        label = "glass_thumb_w"
     )
-    val phase = if (waveAmpFactor > 0.01f) {
-        val infinite = rememberInfiniteTransition(label = "seek_wave_phase")
-        val p by infinite.animateFloat(
-            initialValue = 0f,
-            targetValue = (2.0 * PI).toFloat(),
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 1500, easing = LinearEasing),
-                repeatMode = AnimRepeatMode.Restart
-            ),
-            label = "wave_phase"
-        )
-        p
-    } else {
-        0f
-    }
+    val thumbHeight by animateDpAsState(
+        targetValue = if (isDragged) 24.dp else 18.dp,
+        animationSpec = spring(dampingRatio = 0.72f, stiffness = 420f),
+        label = "glass_thumb_h"
+    )
 
     Slider(
         value = value,
@@ -1317,70 +1511,87 @@ fun SleekSlider(
         interactionSource = interactionSource,
         thumb = {
             Box(
+                contentAlignment = Alignment.Center,
                 modifier = Modifier
-                    .width(5.dp)
-                    .height(18.dp)
-                    .graphicsLayer {
-                        scaleX = thumbScale
-                        scaleY = thumbScale
-                    }
+                    .width(thumbWidth)
+                    .height(thumbHeight)
+                    .shadow(
+                        elevation = if (isDragged) 8.dp else 4.dp,
+                        shape = CircleShape,
+                        ambientColor = Color.Black.copy(alpha = 0.35f),
+                        spotColor = Color.Black.copy(alpha = 0.35f)
+                    )
                     .clip(CircleShape)
                     .background(thumbColor)
-            )
+                    .border(
+                        width = 1.dp,
+                        brush = Brush.verticalGradient(
+                            listOf(
+                                Color.White.copy(alpha = if (colors.isDark) 0.90f else 0.75f),
+                                Color.Black.copy(alpha = if (colors.isDark) 0.25f else 0.10f)
+                            )
+                        ),
+                        shape = CircleShape
+                    )
+            ) {
+                Box(
+                    modifier = Modifier
+                        .width(2.dp)
+                        .height(if (isDragged) 10.dp else 7.dp)
+                        .clip(CircleShape)
+                        .background(
+                            if (colors.isDark) Color.Black.copy(alpha = 0.28f)
+                            else Color.White.copy(alpha = 0.45f)
+                        )
+                )
+            }
         },
         track = { sliderState ->
             val span = (sliderState.valueRange.endInclusive - sliderState.valueRange.start).coerceAtLeast(1e-4f)
             val fraction = ((sliderState.value - sliderState.valueRange.start) / span).coerceIn(0f, 1f)
+            val rimTop = colors.glassRimTop
+            val rimBottom = colors.glassRimBottom
+
             Canvas(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(16.dp)
+                    .height(22.dp)
             ) {
-                val midY = size.height / 2f
-                val strokePx = (if (isDragged) 4.dp else 3.dp).toPx()
-                val activeEndX = size.width * fraction
+                val hPx = trackHeight.toPx()
+                val topY = (size.height - hPx) / 2f
+                val corner = CornerRadius(hPx / 2f, hPx / 2f)
 
-                // Inactive tail track
-                if (activeEndX < size.width) {
-                    drawLine(
-                        color = inactiveTrackColor,
-                        start = Offset(activeEndX, midY),
-                        end = Offset(size.width, midY),
-                        strokeWidth = strokePx,
-                        cap = StrokeCap.Round
+                // Recessed Liquid Glass outer channel
+                drawRoundRect(
+                    color = inactiveTrackColor,
+                    topLeft = Offset(0f, topY),
+                    size = Size(size.width, hPx),
+                    cornerRadius = corner
+                )
+
+                // Specular glass rim around channel
+                drawRoundRect(
+                    brush = Brush.verticalGradient(listOf(rimTop, rimBottom)),
+                    topLeft = Offset(0f, topY),
+                    size = Size(size.width, hPx),
+                    cornerRadius = corner,
+                    style = androidx.compose.ui.graphics.drawscope.Stroke(width = 0.9.dp.toPx())
+                )
+
+                // Crisp monochrome luminous elapsed capsule
+                val activeW = (size.width * fraction).coerceIn(0f, size.width)
+                if (activeW > 1f) {
+                    drawRoundRect(
+                        brush = Brush.verticalGradient(
+                            listOf(
+                                activeTrackColor,
+                                activeTrackColor.copy(alpha = if (colors.isDark) 0.82f else 0.92f)
+                            )
+                        ),
+                        topLeft = Offset(0f, topY),
+                        size = Size(activeW, hPx),
+                        cornerRadius = corner
                     )
-                }
-
-                // Active squiggly / smooth track
-                if (activeEndX > 1f) {
-                    val ampPx = 2.6.dp.toPx() * waveAmpFactor
-                    if (ampPx < 0.15f) {
-                        drawLine(
-                            color = activeTrackColor,
-                            start = Offset(0f, midY),
-                            end = Offset(activeEndX, midY),
-                            strokeWidth = strokePx,
-                            cap = StrokeCap.Round
-                        )
-                    } else {
-                        val wavelengthPx = 22.dp.toPx()
-                        val path = Path()
-                        val stepPx = 3f
-                        var x = 0f
-                        path.moveTo(0f, midY + ampPx * sin(phase))
-                        while (x < activeEndX) {
-                            x = (x + stepPx).coerceAtMost(activeEndX)
-                            // Taper gently near start and thumb
-                            val edgeFade = ((activeEndX - x) / 10.dp.toPx()).coerceIn(0f, 1f)
-                            val y = midY + ampPx * edgeFade * sin((x / wavelengthPx) * (2f * PI.toFloat()) - phase)
-                            path.lineTo(x, y)
-                        }
-                        drawPath(
-                            path = path,
-                            color = activeTrackColor,
-                            style = Stroke(width = strokePx, cap = StrokeCap.Round)
-                        )
-                    }
                 }
             }
         },

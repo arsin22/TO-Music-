@@ -16,7 +16,6 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
@@ -111,7 +110,6 @@ import com.example.ui.components.LocalReduceMotion
 import com.example.ui.components.liquidGlass
 import com.example.ui.components.rememberAppHaptics
 import com.example.ui.components.springPressScale
-import com.example.ui.theme.Indigo600
 import com.example.ui.theme.LocalAppColors
 import com.example.ui.theme.LocalStrings
 import com.example.ui.theme.ToMusicTheme
@@ -293,17 +291,6 @@ fun ToMusicApp(
         }
     }
 
-    val targetAmbientGlow = remember(state.activeTrack?.accentHue, colors.isDark) {
-        state.activeTrack?.let {
-            Color.hsl(it.accentHue.toFloat(), 0.80f, if (colors.isDark) 0.45f else 0.62f)
-        } ?: Indigo600
-    }
-    val ambientGlowColor by animateColorAsState(
-        targetValue = targetAmbientGlow,
-        animationSpec = tween(durationMillis = 500, easing = FastOutSlowInEasing),
-        label = "ambient_glow_color"
-    )
-
     val scope = rememberCoroutineScope()
     val expandProgress = remember { Animatable(if (state.isMobileSheetOpen) 1f else 0f) }
 
@@ -371,10 +358,11 @@ fun ToMusicApp(
                                 available.y < -450f -> true
                                 else -> expandProgress.value > 0.72f
                             }
+                            haptics.tick()
                             viewModel.setMobileSheetOpen(shouldExpand)
                             expandProgress.animateTo(
                                 targetValue = if (shouldExpand) 1f else 0f,
-                                animationSpec = spring(dampingRatio = 0.88f, stiffness = 360f),
+                                animationSpec = spring(dampingRatio = 0.86f, stiffness = 340f),
                                 initialVelocity = -available.y / dragSpanPx
                             )
                             return available
@@ -384,7 +372,7 @@ fun ToMusicApp(
                 }
             }
 
-            // Fast 120Hz radial aura layers (optional neutral monochrome override)
+            // Pure monochrome Liquid Glass specular sheen (no colored/purple glow)
             if (!state.neutralBackground) {
                 Box(
                     modifier = Modifier
@@ -392,21 +380,22 @@ fun ToMusicApp(
                         .background(
                             Brush.radialGradient(
                                 colors = listOf(
-                                    ambientGlowColor.copy(alpha = colors.ambientOrbAlpha),
+                                    Color.White.copy(alpha = colors.ambientOrbAlpha),
                                     Color.Transparent
                                 ),
-                                radius = 950f
+                                center = Offset(240f, 160f),
+                                radius = 980f
                             )
                         )
                 )
                 Box(
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
-                        .size(340.dp)
+                        .size(360.dp)
                         .background(
                             Brush.radialGradient(
                                 colors = listOf(
-                                    colors.accentSky.copy(alpha = colors.secondaryOrbAlpha),
+                                    Color.White.copy(alpha = colors.secondaryOrbAlpha),
                                     Color.Transparent
                                 )
                             )
@@ -420,10 +409,12 @@ fun ToMusicApp(
                     .graphicsLayer {
                         val p = expandProgress.value
                         if (p > 0.001f) {
-                            val scale = 1f - 0.035f * p
+                            val scale = 1f - 0.045f * p
                             scaleX = scale
                             scaleY = scale
-                            alpha = (1f - 0.38f * p).coerceIn(0.4f, 1f)
+                            alpha = (1f - 0.42f * p).coerceIn(0.35f, 1f)
+                            shape = RoundedCornerShape((28f * p).dp)
+                            clip = true
                         }
                     }
                     .statusBarsPadding()
@@ -775,8 +766,11 @@ fun ToMusicApp(
                                         .align(Alignment.BottomCenter)
                                         .graphicsLayer {
                                             val p = expandProgress.value
-                                            alpha = (1f - p * 3.2f).coerceIn(0f, 1f)
-                                            translationY = p * 28f
+                                            alpha = (1f - p * 3.6f).coerceIn(0f, 1f)
+                                            translationY = -p * 24f
+                                            val miniScale = 1f + 0.03f * p
+                                            scaleX = miniScale
+                                            scaleY = miniScale
                                         }
                                 )
                             }
@@ -785,8 +779,11 @@ fun ToMusicApp(
                 }
             }
 
-            // True 100% Full-Screen 1:1 Interactive Draggable Now Playing Sheet
+            // True 100% Full-Screen 1:1 Interactive Draggable Morphing Now Playing Sheet
             if (expandProgress.value > 0.002f && state.activeTrack != null) {
+                val p = expandProgress.value
+                val sheetTopCorner = (32f * (1f - p)).coerceAtLeast(0f).dp
+                val sheetShape = RoundedCornerShape(topStart = sheetTopCorner, topEnd = sheetTopCorner)
                 PlayerStage(
                     activeTrack = state.activeTrack,
                     prevTrack = state.prevTrack,
@@ -824,9 +821,10 @@ fun ToMusicApp(
                     modifier = Modifier
                         .fillMaxSize()
                         .graphicsLayer {
-                            val p = expandProgress.value
                             translationY = (1f - p) * screenHeightPx
-                            alpha = (p * 3.5f).coerceIn(0.22f, 1f)
+                            alpha = (p * 3.4f).coerceIn(0.18f, 1f)
+                            shape = sheetShape
+                            clip = true
                         }
                 )
             }

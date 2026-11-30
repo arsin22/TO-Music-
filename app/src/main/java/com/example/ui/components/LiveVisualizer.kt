@@ -18,6 +18,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import com.example.audio.AudioSpectrumHolder
+import com.example.ui.theme.LocalAppColors
 import kotlinx.coroutines.delay
 import kotlin.math.exp
 import kotlin.math.sin
@@ -75,11 +76,20 @@ fun LiveVisualizer(
         }
     }
 
-    val bottomColor = remember(accentHue, isPlaying) {
-        Color.hsl(accentHue.toFloat(), 0.85f, 0.60f).copy(alpha = if (isPlaying) 0.80f else 0.30f)
+    val colors = LocalAppColors.current
+    val bottomColor = remember(colors.isDark, isPlaying) {
+        if (colors.isDark) {
+            Color.White.copy(alpha = if (isPlaying) 0.34f else 0.14f)
+        } else {
+            Color(0xFF16161B).copy(alpha = if (isPlaying) 0.28f else 0.12f)
+        }
     }
-    val topColor = remember(accentHue, isPlaying) {
-        Color.hsl(((accentHue + 32) % 360).toFloat(), 0.92f, 0.72f).copy(alpha = if (isPlaying) 0.96f else 0.36f)
+    val topColor = remember(colors.isDark, isPlaying) {
+        if (colors.isDark) {
+            Color.White.copy(alpha = if (isPlaying) 0.92f else 0.32f)
+        } else {
+            Color(0xFF16161B).copy(alpha = if (isPlaying) 0.88f else 0.28f)
+        }
     }
     val brush = remember(topColor, bottomColor) {
         Brush.verticalGradient(colors = listOf(topColor, bottomColor))
@@ -151,7 +161,8 @@ fun MiniEqualizer(
         }
     }
 
-    val barColor = remember(accentHue) { Color.hsl(accentHue.toFloat(), 0.86f, 0.68f) }
+    val colors = LocalAppColors.current
+    val barColor = colors.textStrong.copy(alpha = if (isPlaying) 0.90f else 0.45f)
 
     Canvas(
         modifier = modifier

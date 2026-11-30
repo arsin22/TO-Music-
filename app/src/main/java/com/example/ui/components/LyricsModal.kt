@@ -260,16 +260,8 @@ fun LyricsModal(
     }
 
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val accentColor = Color.hsl(
-        track.accentHue.toFloat(),
-        if (colors.isDark) 0.78f else 0.72f,
-        if (colors.isDark) 0.56f else 0.46f
-    )
-    val accentBright = Color.hsl(
-        ((track.accentHue + 24) % 360).toFloat(),
-        0.84f,
-        if (colors.isDark) 0.72f else 0.52f
-    )
+    val accentColor = colors.textStrong
+    val accentBright = colors.textStrong
 
     ModalBottomSheet(
         onDismissRequest = onClose,
@@ -284,7 +276,7 @@ fun LyricsModal(
                 .background(
                     Brush.radialGradient(
                         colors = listOf(
-                            accentColor.copy(alpha = if (isPlaying) 0.16f else 0.09f),
+                            colors.glassFillTop.copy(alpha = if (colors.isDark) 0.08f else 0.55f),
                             colors.sheetBackground
                         ),
                         radius = 960f

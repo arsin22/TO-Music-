@@ -92,12 +92,8 @@ fun TrackArtwork(
 
     val showFallback = imageRequest == null || imageError
 
-    val deepBase = remember(accentHue, colors.isDark) {
-        Color.hsl(
-            accentHue.toFloat(),
-            if (colors.isDark) 0.42f else 0.34f,
-            if (colors.isDark) 0.17f else 0.86f
-        ).copy(alpha = 0.96f)
+    val deepBase = remember(colors.isDark) {
+        if (colors.isDark) Color(0xFF19191F) else Color(0xFFE1E1E8)
     }
 
     Box(

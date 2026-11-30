@@ -110,18 +110,23 @@ fun Modifier.liquidGlass(
     val fillBrush = when {
         highlightTint != null -> Brush.verticalGradient(
             colors = listOf(
-                highlightTint.copy(alpha = if (colors.isDark) 0.24f else 0.22f),
-                highlightTint.copy(alpha = if (colors.isDark) 0.12f else 0.10f)
+                highlightTint.copy(alpha = if (colors.isDark) 0.22f else 0.18f),
+                highlightTint.copy(alpha = if (colors.isDark) 0.08f else 0.08f)
             )
         )
         selected -> Brush.verticalGradient(
             colors = listOf(
+                if (colors.isDark) Color.White.copy(alpha = 0.20f) else Color.White.copy(alpha = 0.96f),
                 colors.glassSurfaceSelected,
-                colors.glassFillBottom.copy(alpha = if (colors.isDark) 0.09f else 0.70f)
+                colors.glassFillBottom.copy(alpha = if (colors.isDark) 0.10f else 0.74f)
             )
         )
         elevated -> Brush.verticalGradient(
-            colors = listOf(colors.glassFillTop, colors.glassFillBottom)
+            colors = listOf(
+                if (colors.isDark) Color.White.copy(alpha = 0.145f) else Color.White.copy(alpha = 0.88f),
+                colors.glassFillTop,
+                colors.glassFillBottom
+            )
         )
         else -> Brush.verticalGradient(
             colors = listOf(
@@ -132,17 +137,26 @@ fun Modifier.liquidGlass(
     }
 
     val rimBrush = when {
-        highlightTint != null -> Brush.verticalGradient(
+        highlightTint != null -> Brush.linearGradient(
             colors = listOf(
                 highlightTint.copy(alpha = 0.56f),
-                highlightTint.copy(alpha = 0.20f)
+                highlightTint.copy(alpha = 0.16f),
+                highlightTint.copy(alpha = 0.34f)
             )
         )
-        selected -> Brush.verticalGradient(
-            colors = listOf(colors.glassRimSelectedTop, colors.glassRimSelectedBottom)
+        selected -> Brush.linearGradient(
+            colors = listOf(
+                colors.glassRimSelectedTop,
+                colors.glassRimSelectedBottom,
+                colors.glassRimSelectedTop.copy(alpha = if (colors.isDark) 0.30f else 0.24f)
+            )
         )
-        else -> Brush.verticalGradient(
-            colors = listOf(colors.glassRimTop, colors.glassRimBottom)
+        else -> Brush.linearGradient(
+            colors = listOf(
+                colors.glassRimTop,
+                colors.glassRimBottom,
+                if (colors.isDark) Color.White.copy(alpha = 0.13f) else Color.White.copy(alpha = 0.65f)
+            )
         )
     }
 

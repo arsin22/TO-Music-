@@ -134,12 +134,12 @@ val DarkToMusicColors = ToMusicColors(
     accentAmberText = Amber200,
     accentRed = Red400,
     accentRedText = Red200,
-    sliderInactive = Color.White.copy(alpha = 0.16f),
-    handleBar = Color.White.copy(alpha = 0.28f),
+    sliderInactive = Color.White.copy(alpha = 0.14f),
+    handleBar = Color.White.copy(alpha = 0.30f),
     lyricDim = Color.White.copy(alpha = 0.28f),
     lyricPeak = Color.White,
-    ambientOrbAlpha = 0.16f,
-    secondaryOrbAlpha = 0.07f
+    ambientOrbAlpha = 0.075f,
+    secondaryOrbAlpha = 0.04f
 )
 
 val LightToMusicColors = ToMusicColors(
@@ -181,12 +181,12 @@ val LightToMusicColors = ToMusicColors(
     accentAmberText = Color(0xFF92400E),
     accentRed = Color(0xFFDC2626),
     accentRedText = Color(0xFF991B1B),
-    sliderInactive = Color(0xFF14141A).copy(alpha = 0.15f),
-    handleBar = Color(0xFF14141A).copy(alpha = 0.22f),
+    sliderInactive = Color(0xFF14141A).copy(alpha = 0.12f),
+    handleBar = Color(0xFF14141A).copy(alpha = 0.24f),
     lyricDim = Color(0xFF14141A).copy(alpha = 0.26f),
     lyricPeak = Color(0xFF111115),
-    ambientOrbAlpha = 0.16f,
-    secondaryOrbAlpha = 0.08f
+    ambientOrbAlpha = 0.38f,
+    secondaryOrbAlpha = 0.22f
 )
 
 val LocalAppColors = staticCompositionLocalOf { DarkToMusicColors }

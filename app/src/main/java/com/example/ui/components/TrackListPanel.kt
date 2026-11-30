@@ -1394,7 +1394,7 @@ private fun AlbumGridCard(
         }
     }
 
-    val base = Color.hsl(album.accentHue.toFloat(), 0.40f, if (colors.isDark) 0.16f else 0.85f)
+    val base = if (colors.isDark) Color(0xFF19191F) else Color(0xFFE1E1E8)
 
     Column(
         modifier = Modifier
