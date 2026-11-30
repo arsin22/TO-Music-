@@ -5,10 +5,15 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -130,8 +135,10 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlin.math.abs
+import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.roundToInt
+import kotlin.math.sin
 
 @Composable
 fun PlayerStage(
@@ -166,7 +173,7 @@ fun PlayerStage(
     onOpenEqualizer: () -> Unit,
     onOpenEditTrack: () -> Unit,
     isFullScreen: Boolean = false,
-    heroArtAlpha: Float = 1f,
+    heroArtAlphaProvider: () -> Float = { 1f },
     contentRevealProvider: () -> Float = { 1f },
     onHeroArtPositioned: ((Rect) -> Unit)? = null,
     onCloseMobileSheet: (() -> Unit)? = null,
@@ -374,7 +381,7 @@ fun PlayerStage(
                 .graphicsLayer {
                     if (isFullScreen) {
                         val rp = contentRevealProvider().coerceIn(0f, 1f)
-                        alpha = ((rp - 0.15f) / 0.70f).coerceIn(0f, 1f)
+                        alpha = ((rp - 0.24f) / 0.66f).coerceIn(0f, 1f)
                         translationY = (1f - rp) * 16.dp.toPx()
                     }
                 },
@@ -524,7 +531,7 @@ fun PlayerStage(
             isPlaying = isPlaying,
             reduceMotion = reduceMotion,
             neutralBackground = neutralBackground,
-            heroArtAlpha = heroArtAlpha,
+            heroArtAlphaProvider = heroArtAlphaProvider,
             onHeroArtPositioned = onHeroArtPositioned,
             onNext = onNext,
             onPrev = onPrev
@@ -536,8 +543,8 @@ fun PlayerStage(
                 .graphicsLayer {
                     if (isFullScreen) {
                         val rp = contentRevealProvider().coerceIn(0f, 1f)
-                        alpha = ((rp - 0.18f) / 0.72f).coerceIn(0f, 1f)
-                        translationY = (1f - rp) * 44.dp.toPx()
+                        alpha = ((rp - 0.26f) / 0.66f).coerceIn(0f, 1f)
+                        translationY = (1f - rp) * 38.dp.toPx()
                     }
                 },
             horizontalAlignment = Alignment.CenterHorizontally
@@ -607,10 +614,12 @@ fun PlayerStage(
 
         Spacer(modifier = Modifier.height(14.dp))
 
-        // Bespoke Monochrome Liquid-Glass SeekBar (scoped progress collection)
+        // Bespoke Monochrome Crystal Kinetic Acoustic SeekBar
         SeekBarSection(
             fallbackDurationSec = activeTrack.durationSec,
             progressFlow = progressFlow,
+            isPlaying = isPlaying,
+            trackSeed = activeTrack.id,
             thumbColor = colors.textStrong,
             activeWaveColor = colors.textStrong,
             onSeek = onSeek
@@ -1352,7 +1361,7 @@ private fun ArtworkCarouselStage(
     isPlaying: Boolean,
     reduceMotion: Boolean,
     neutralBackground: Boolean,
-    heroArtAlpha: Float = 1f,
+    heroArtAlphaProvider: () -> Float = { 1f },
     onHeroArtPositioned: ((Rect) -> Unit)? = null,
     onNext: () -> Unit,
     onPrev: () -> Unit
@@ -1563,7 +1572,7 @@ private fun ArtworkCarouselStage(
                             val dragScale = 1f - abs(swipeProgress) * 0.12f
                             scaleX = artScale * dragScale
                             scaleY = artScale * dragScale
-                            alpha = heroArtAlpha * (1f - abs(swipeProgress) * 0.35f).coerceIn(0f, 1f)
+                            alpha = (heroArtAlphaProvider().coerceIn(0f, 1f)) * (1f - abs(swipeProgress) * 0.35f).coerceIn(0f, 1f)
                         }
                     )
                 }
@@ -1625,6 +1634,8 @@ private fun LiveLyricPreviewBanner(
 private fun SeekBarSection(
     fallbackDurationSec: Double,
     progressFlow: StateFlow<PlaybackProgress>,
+    isPlaying: Boolean,
+    trackSeed: String,
     activeWaveColor: Color,
     thumbColor: Color,
     onSeek: (Double) -> Unit
@@ -1689,10 +1700,12 @@ private fun SeekBarSection(
                     thumbColor = thumbColor,
                     activeTrackColor = activeWaveColor,
                     inactiveTrackColor = colors.sliderInactive,
+                    isPlaying = isPlaying,
+                    trackSeed = trackSeed,
                     modifier = Modifier.testTag("player_seek_slider")
                 )
 
-                // Floating Liquid Glass Scrubbing Lens Pill above thumb while dragging
+                // Floating Liquid Glass Scrubbing Lens Pill above crystal needle while dragging
                 androidx.compose.animation.AnimatedVisibility(
                     visible = isDragging,
                     enter = fadeIn(tween(120)) + scaleIn(initialScale = 0.78f),
@@ -1703,7 +1716,7 @@ private fun SeekBarSection(
                             val x = (trackWidthPx * fraction - pillHalfPx)
                                 .roundToInt()
                                 .coerceIn(0, (trackWidthPx - pillHalfPx * 2).roundToInt().coerceAtLeast(0))
-                            IntOffset(x, (-34).dp.roundToPx())
+                            IntOffset(x, (-30).dp.roundToPx())
                         }
                 ) {
                     Box(
@@ -1775,21 +1788,63 @@ fun SleekSlider(
     activeTrackColor: Color,
     inactiveTrackColor: Color,
     modifier: Modifier = Modifier,
+    isPlaying: Boolean = false,
+    trackSeed: String = "",
     onValueChangeFinished: (() -> Unit)? = null
 ) {
     val colors = LocalAppColors.current
+    val reduceMotion = LocalReduceMotion.current
     val interactionSource = remember { MutableInteractionSource() }
     val isDragged by interactionSource.collectIsDraggedAsState()
-    val trackHeight by animateDpAsState(
-        targetValue = if (isDragged) 12.dp else 7.dp,
-        animationSpec = spring(dampingRatio = 0.72f, stiffness = 420f),
-        label = "glass_track_height"
-    )
     val lensSize by animateDpAsState(
-        targetValue = if (isDragged) 22.dp else 11.dp,
+        targetValue = if (isDragged) 24.dp else 11.dp,
         animationSpec = spring(dampingRatio = 0.68f, stiffness = 420f),
         label = "glass_lens_size"
     )
+
+    val barHeights = remember(trackSeed) {
+        val h = trackSeed.hashCode()
+        val p1 = ((h and 0xFF) / 255f) * 6.28f
+        val p2 = (((h shr 8) and 0xFF) / 255f) * 6.28f
+        FloatArray(42) { i ->
+            val raw = abs(sin(i * 0.44f + p1) * cos(i * 0.19f + p2))
+            0.30f + 0.56f * raw
+        }
+    }
+
+    val liveAnim = rememberInfiniteTransition(label = "crystal_kinetic_seekbar")
+    val wavePhase = if (isPlaying && !reduceMotion) {
+        liveAnim.animateFloat(
+            initialValue = 0f,
+            targetValue = (2.0 * kotlin.math.PI).toFloat(),
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 2200, easing = LinearEasing)
+            ),
+            label = "wave_phase"
+        )
+    } else null
+
+    val shimmerPos = if (isPlaying && !reduceMotion) {
+        liveAnim.animateFloat(
+            initialValue = -0.18f,
+            targetValue = 1.24f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 2050, easing = FastOutSlowInEasing)
+            ),
+            label = "shimmer_sweep"
+        )
+    } else null
+
+    val pulseProgress = if (isPlaying && !reduceMotion) {
+        liveAnim.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 1500, easing = CubicBezierEasing(0.16f, 1f, 0.3f, 1f))
+            ),
+            label = "kinetic_pulse_ring"
+        )
+    } else null
 
     Slider(
         value = value,
@@ -1798,24 +1853,24 @@ fun SleekSlider(
         valueRange = valueRange,
         interactionSource = interactionSource,
         thumb = {
-            // Translucent Liquid Glass droplet lens that sits flush when idle and blooms on drag
+            // Crystal droplet node that blooms into a Liquid Glass refractive lens when scrubbing
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
                     .size(lensSize)
                     .shadow(
-                        elevation = if (isDragged) 10.dp else 3.dp,
+                        elevation = if (isDragged) 10.dp else 4.dp,
                         shape = CircleShape,
-                        ambientColor = Color.Black.copy(alpha = 0.40f),
-                        spotColor = Color.Black.copy(alpha = 0.40f)
+                        ambientColor = Color.Black.copy(alpha = 0.42f),
+                        spotColor = Color.Black.copy(alpha = 0.42f)
                     )
                     .clip(CircleShape)
                     .background(
                         Brush.verticalGradient(
                             if (isDragged) {
                                 listOf(
-                                    Color.White.copy(alpha = if (colors.isDark) 0.46f else 0.98f),
-                                    Color.White.copy(alpha = if (colors.isDark) 0.16f else 0.76f)
+                                    Color.White.copy(alpha = if (colors.isDark) 0.48f else 0.98f),
+                                    Color.White.copy(alpha = if (colors.isDark) 0.16f else 0.78f)
                                 )
                             } else {
                                 listOf(thumbColor, thumbColor.copy(alpha = 0.88f))
@@ -1823,11 +1878,11 @@ fun SleekSlider(
                         )
                     )
                     .border(
-                        width = if (isDragged) 1.3.dp else 0.9.dp,
+                        width = if (isDragged) 1.35.dp else 1.dp,
                         brush = Brush.verticalGradient(
                             listOf(
-                                Color.White.copy(alpha = if (colors.isDark) 0.92f else 1f),
-                                if (colors.isDark) Color.White.copy(alpha = 0.25f) else Color(0xFF14141A).copy(alpha = 0.22f)
+                                Color.White.copy(alpha = if (colors.isDark) 0.94f else 1f),
+                                if (colors.isDark) Color.White.copy(alpha = 0.28f) else Color(0xFF14141A).copy(alpha = 0.22f)
                             )
                         ),
                         shape = CircleShape
@@ -1847,57 +1902,109 @@ fun SleekSlider(
             val span = (sliderState.valueRange.endInclusive - sliderState.valueRange.start).coerceAtLeast(1e-4f)
             val fraction = ((sliderState.value - sliderState.valueRange.start) / span).coerceIn(0f, 1f)
             val rimTop = colors.glassRimTop
-            val rimBottom = colors.glassRimBottom
 
             Canvas(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(24.dp)
+                    .height(38.dp)
             ) {
-                val hPx = trackHeight.toPx()
-                val topY = (size.height - hPx) / 2f
-                val corner = CornerRadius(hPx / 2f, hPx / 2f)
+                val count = barHeights.size
+                val centerY = size.height / 2f
+                val maxBarH = size.height * 0.76f
+                val step = if (count > 1) size.width / count.toFloat() else size.width
+                val barW = (step * 0.56f).coerceIn(2.dp.toPx(), 4.2.dp.toPx())
+                val barCorner = CornerRadius(barW / 2f, barW / 2f)
 
-                // Recessed crystal glass channel
-                drawRoundRect(
-                    color = inactiveTrackColor,
-                    topLeft = Offset(0f, topY),
-                    size = Size(size.width, hPx),
-                    cornerRadius = corner
-                )
+                val phaseVal = wavePhase?.value ?: 0f
+                val shimmerVal = shimmerPos?.value ?: -1f
+                val pulseVal = pulseProgress?.value ?: 0f
+                val activeIdx = fraction * (count - 1f)
+                val shimmerCenter = shimmerVal * max(0.14f, fraction)
 
-                // Specular glass edge rim
-                drawRoundRect(
-                    brush = Brush.verticalGradient(listOf(rimTop, rimBottom)),
-                    topLeft = Offset(0f, topY),
-                    size = Size(size.width, hPx),
-                    cornerRadius = corner,
-                    style = Stroke(width = 1.dp.toPx())
-                )
+                for (i in 0 until count) {
+                    val barFrac = i / (count - 1f)
+                    val played = barFrac <= fraction
+                    val cx = i * step + step * 0.5f
 
-                // Luminous crystal elapsed fluid + inner top glare
-                val activeW = (size.width * fraction).coerceIn(0f, size.width)
-                if (activeW > 1f) {
-                    drawRoundRect(
-                        brush = Brush.verticalGradient(
-                            listOf(
-                                activeTrackColor,
-                                activeTrackColor.copy(alpha = if (colors.isDark) 0.78f else 0.90f)
+                    val liveWave = if (isPlaying && !reduceMotion) {
+                        sin(phaseVal - i * 0.45f) * 0.16f + cos(phaseVal * 2f + i * 0.72f) * 0.08f
+                    } else 0f
+                    val dist = abs(i - activeIdx)
+                    val nearBoost = when {
+                        isDragged -> max(0f, 1f - dist / 4.2f) * 0.34f
+                        isPlaying && !reduceMotion -> max(0f, 1f - dist / 3.0f) * 0.16f
+                        else -> 0f
+                    }
+                    val shimmerBoost = if (isPlaying && played && !reduceMotion) {
+                        max(0f, 1f - abs(barFrac - shimmerCenter) / 0.10f)
+                    } else 0f
+
+                    val normH = (barHeights[i] + liveWave + nearBoost + shimmerBoost * 0.14f).coerceIn(0.18f, 1.0f)
+                    val barH = (normH * maxBarH).coerceAtLeast(4.dp.toPx())
+                    val topY = centerY - barH / 2f
+                    val leftX = cx - barW / 2f
+
+                    if (played) {
+                        if (shimmerBoost > 0.22f) {
+                            drawRoundRect(
+                                color = activeTrackColor.copy(alpha = 0.24f * shimmerBoost),
+                                topLeft = Offset(leftX - 1.dp.toPx(), topY - 1.5.dp.toPx()),
+                                size = Size(barW + 2.dp.toPx(), barH + 3.dp.toPx()),
+                                cornerRadius = barCorner
                             )
-                        ),
-                        topLeft = Offset(0f, topY),
-                        size = Size(activeW, hPx),
-                        cornerRadius = corner
-                    )
-                    if (activeW > hPx * 0.8f) {
+                        }
                         drawRoundRect(
-                            color = Color.White.copy(alpha = if (colors.isDark) 0.38f else 0.25f),
-                            topLeft = Offset(1.dp.toPx(), topY + 0.8.dp.toPx()),
-                            size = Size((activeW - 2.dp.toPx()).coerceAtLeast(1f), (hPx * 0.34f).coerceAtLeast(1f)),
-                            cornerRadius = corner
+                            brush = Brush.verticalGradient(
+                                listOf(
+                                    activeTrackColor,
+                                    activeTrackColor.copy(alpha = (0.76f + 0.24f * shimmerBoost).coerceIn(0f, 1f))
+                                )
+                            ),
+                            topLeft = Offset(leftX, topY),
+                            size = Size(barW, barH),
+                            cornerRadius = barCorner
+                        )
+                    } else {
+                        drawRoundRect(
+                            color = inactiveTrackColor,
+                            topLeft = Offset(leftX, topY),
+                            size = Size(barW, barH),
+                            cornerRadius = barCorner
+                        )
+                        drawRoundRect(
+                            color = rimTop.copy(alpha = if (colors.isDark) 0.16f else 0.42f),
+                            topLeft = Offset(leftX, topY),
+                            size = Size(barW, (barH * 0.28f).coerceAtLeast(2f)),
+                            cornerRadius = barCorner
                         )
                     }
                 }
+
+                // Active Kinetic Playhead Needle + Concentric Glass Pulse Ring
+                val headX = (size.width * fraction).coerceIn(2.dp.toPx(), size.width - 2.dp.toPx())
+                if (isPlaying && !isDragged && !reduceMotion) {
+                    drawCircle(
+                        color = activeTrackColor.copy(alpha = (1f - pulseVal) * 0.56f),
+                        radius = 6.dp.toPx() + pulseVal * 12.dp.toPx(),
+                        center = Offset(headX, centerY),
+                        style = Stroke(width = 1.4.dp.toPx())
+                    )
+                }
+
+                val needleW = if (isDragged) 4.dp.toPx() else 3.dp.toPx()
+                val needleH = if (isDragged) 30.dp.toPx() else 24.dp.toPx()
+                drawRoundRect(
+                    color = activeTrackColor.copy(alpha = 0.24f),
+                    topLeft = Offset(headX - needleW * 0.9f, centerY - needleH / 2f - 1.dp.toPx()),
+                    size = Size(needleW * 1.8f, needleH + 2.dp.toPx()),
+                    cornerRadius = CornerRadius(needleW, needleW)
+                )
+                drawRoundRect(
+                    color = activeTrackColor,
+                    topLeft = Offset(headX - needleW / 2f, centerY - needleH / 2f),
+                    size = Size(needleW, needleH),
+                    cornerRadius = CornerRadius(needleW / 2f, needleW / 2f)
+                )
             }
         },
         modifier = modifier
@@ -1961,7 +2068,7 @@ fun MobileMiniPlayer(
     onExpand: () -> Unit,
     onDragDelta: (Float) -> Unit = {},
     onDragEnd: (Float) -> Unit = {},
-    artAlpha: Float = 1f,
+    artAlphaProvider: () -> Float = { 1f },
     onArtPositioned: ((Rect) -> Unit)? = null,
     onBarPositioned: ((Rect) -> Unit)? = null,
     modifier: Modifier = Modifier
@@ -2052,7 +2159,7 @@ fun MobileMiniPlayer(
                             .onGloballyPositioned { coords ->
                                 onArtPositioned?.invoke(coords.boundsInRoot())
                             }
-                            .graphicsLayer { alpha = artAlpha }
+                            .graphicsLayer { alpha = artAlphaProvider().coerceIn(0f, 1f) }
                     )
                     Column(modifier = Modifier.weight(1f)) {
                         Row(

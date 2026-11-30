@@ -974,6 +974,8 @@ fun LyricsModal(
                                 thumbColor = colors.primaryBtnBg,
                                 activeTrackColor = colors.primaryBtnBg,
                                 inactiveTrackColor = colors.sliderInactive,
+                                isPlaying = isPlaying,
+                                trackSeed = track.id,
                                 modifier = Modifier.weight(1f)
                             )
 

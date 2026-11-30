@@ -71,13 +71,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
@@ -310,17 +314,31 @@ fun ToMusicApp(
     var miniArtRect by remember { mutableStateOf<Rect?>(null) }
     var miniBarRect by remember { mutableStateOf<Rect?>(null) }
     var heroArtRect by remember { mutableStateOf<Rect?>(null) }
+    var skipNextEffectAnimation by remember { mutableStateOf(false) }
 
     LaunchedEffect(state.isMobileSheetOpen, state.activeTrack == null, reduceMotion) {
         val target = if (state.isMobileSheetOpen && state.activeTrack != null) 1f else 0f
-        if (kotlin.math.abs(expandProgress.value - target) > 0.004f) {
+        if (skipNextEffectAnimation) {
+            skipNextEffectAnimation = false
+            return@LaunchedEffect
+        }
+        if (kotlin.math.abs(expandProgress.value - target) > 0.002f) {
             expandProgress.animateTo(
                 targetValue = target,
-                animationSpec = if (reduceMotion) tween(160) else spring(
-                    dampingRatio = 0.88f,
-                    stiffness = 340f
-                )
+                animationSpec = when {
+                    reduceMotion -> tween(150)
+                    target == 0f -> spring(
+                        dampingRatio = Spring.DampingRatioNoBouncy,
+                        stiffness = 380f
+                    )
+                    else -> spring(
+                        dampingRatio = 0.90f,
+                        stiffness = 340f
+                    )
+                }
             )
+        } else if (target == 0f && expandProgress.value != 0f) {
+            expandProgress.snapTo(0f)
         }
     }
 
@@ -381,11 +399,22 @@ fun ToMusicApp(
                                 available.y < -450f -> true
                                 else -> expandProgress.value > 0.72f
                             }
+                            val target = if (shouldExpand) 1f else 0f
                             haptics.tick()
-                            viewModel.setMobileSheetOpen(shouldExpand)
+                            if (state.isMobileSheetOpen != shouldExpand) {
+                                skipNextEffectAnimation = true
+                                viewModel.setMobileSheetOpen(shouldExpand)
+                            }
                             expandProgress.animateTo(
-                                targetValue = if (shouldExpand) 1f else 0f,
-                                animationSpec = spring(dampingRatio = 0.86f, stiffness = 340f),
+                                targetValue = target,
+                                animationSpec = when {
+                                    reduceMotion -> tween(150)
+                                    !shouldExpand -> spring(
+                                        dampingRatio = Spring.DampingRatioNoBouncy,
+                                        stiffness = 380f
+                                    )
+                                    else -> spring(dampingRatio = 0.90f, stiffness = 340f)
+                                },
                                 initialVelocity = -available.y / dragSpanPx
                             )
                             return available
@@ -755,12 +784,6 @@ fun ToMusicApp(
                                     .then(if (state.isSelectionMode) Modifier.navigationBarsPadding() else Modifier)
                             )
 
-                            val isSharedArtFlightActive by remember {
-                                derivedStateOf {
-                                    val p = expandProgress.value
-                                    p > 0.004f && p < 0.992f && miniArtRect != null && heroArtRect != null
-                                }
-                            }
                             val active = state.activeTrack
                             if (active != null && !state.isSelectionMode) {
                                 MobileMiniPlayer(
@@ -780,30 +803,49 @@ fun ToMusicApp(
                                             vy > 420f -> false
                                             else -> expandProgress.value > 0.22f
                                         }
-                                        viewModel.setMobileSheetOpen(shouldExpand)
+                                        val target = if (shouldExpand) 1f else 0f
+                                        if (state.isMobileSheetOpen != shouldExpand) {
+                                            skipNextEffectAnimation = true
+                                            viewModel.setMobileSheetOpen(shouldExpand)
+                                        }
                                         scope.launch {
                                             expandProgress.animateTo(
-                                                targetValue = if (shouldExpand) 1f else 0f,
-                                                animationSpec = if (reduceMotion) tween(160) else spring(
-                                                    dampingRatio = 0.88f,
-                                                    stiffness = 340f
-                                                ),
+                                                targetValue = target,
+                                                animationSpec = when {
+                                                    reduceMotion -> tween(150)
+                                                    !shouldExpand -> spring(
+                                                        dampingRatio = Spring.DampingRatioNoBouncy,
+                                                        stiffness = 380f
+                                                    )
+                                                    else -> spring(
+                                                        dampingRatio = 0.90f,
+                                                        stiffness = 340f
+                                                    )
+                                                },
                                                 initialVelocity = -vy / dragSpanPx
                                             )
                                         }
                                     },
-                                    artAlpha = if (isSharedArtFlightActive) 0f else 1f,
+                                    artAlphaProvider = {
+                                        val p = expandProgress.value.coerceIn(0f, 1f)
+                                        val flying = p > 0.002f && p < 0.992f && miniArtRect != null && heroArtRect != null
+                                        if (flying) 0f else 1f
+                                    },
                                     onArtPositioned = { rect ->
-                                        miniArtRect = rect.translate(-rootTopLeft)
+                                        if (expandProgress.value < 0.015f) {
+                                            miniArtRect = rect.translate(-rootTopLeft)
+                                        }
                                     },
                                     onBarPositioned = { rect ->
-                                        miniBarRect = rect.translate(-rootTopLeft)
+                                        if (expandProgress.value < 0.015f) {
+                                            miniBarRect = rect.translate(-rootTopLeft)
+                                        }
                                     },
                                     modifier = Modifier
                                         .align(Alignment.BottomCenter)
                                         .graphicsLayer {
                                             val p = expandProgress.value.coerceIn(0f, 1f)
-                                            alpha = (1f - p * 3.4f).coerceIn(0f, 1f)
+                                            alpha = (1f - p * 3.8f).coerceIn(0f, 1f)
                                             translationY = -p * 18.dp.toPx()
                                         }
                                 )
@@ -818,7 +860,7 @@ fun ToMusicApp(
             val isSharedArtFlightActive by remember {
                 derivedStateOf {
                     val p = expandProgress.value
-                    p > 0.004f && p < 0.992f && miniArtRect != null && heroArtRect != null
+                    p > 0.002f && p < 0.992f && miniArtRect != null && heroArtRect != null
                 }
             }
             if (showFullSheet && state.activeTrack != null) {
@@ -829,102 +871,130 @@ fun ToMusicApp(
                 }
                 val rimTop = colors.glassRimTop
                 val rimBottom = colors.glassRimBottom
+                val clipPath = remember { Path() }
 
-                // Expanding Liquid Glass Sheet backdrop morphing 1:1 from mini-player capsule to full screen
-                Canvas(modifier = Modifier.fillMaxSize()) {
-                    val p = expandProgress.value.coerceIn(0f, 1f)
-                    val startBar = miniBarRect ?: Rect(
-                        left = 14.dp.toPx(),
-                        top = size.height - 96.dp.toPx(),
-                        right = size.width - 14.dp.toPx(),
-                        bottom = size.height - 20.dp.toPx()
-                    )
-                    val left = lerp(startBar.left, 0f, p)
-                    val top = lerp(startBar.top, 0f, p)
-                    val right = lerp(startBar.right, size.width, p)
-                    val bottom = lerp(startBar.bottom, size.height, p)
-                    val rPx = (28.dp.toPx() * (1f - p)).coerceAtLeast(0f)
-                    val sheetW = (right - left).coerceAtLeast(1f)
-                    val sheetH = (bottom - top).coerceAtLeast(1f)
-                    val corner = CornerRadius(rPx, rPx)
+                // Expanding Liquid Glass Sheet container strictly clipping PlayerStage inside the growing capsule
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .drawWithContent {
+                            val p = expandProgress.value.coerceIn(0f, 1f)
+                            val startBar = miniBarRect ?: Rect(
+                                left = 14.dp.toPx(),
+                                top = size.height - 96.dp.toPx(),
+                                right = size.width - 14.dp.toPx(),
+                                bottom = size.height - 20.dp.toPx()
+                            )
+                            val left = lerp(startBar.left, 0f, p)
+                            val top = lerp(startBar.top, 0f, p)
+                            val right = lerp(startBar.right, size.width, p)
+                            val bottom = lerp(startBar.bottom, size.height, p)
+                            val rPx = (28.dp.toPx() * (1f - p)).coerceAtLeast(0f)
+                            val sheetW = (right - left).coerceAtLeast(1f)
+                            val sheetH = (bottom - top).coerceAtLeast(1f)
+                            val corner = CornerRadius(rPx, rPx)
 
-                    drawRoundRect(
-                        color = colors.sheetBackground.copy(alpha = (0.88f + 0.12f * p).coerceIn(0f, 1f)),
-                        topLeft = Offset(left, top),
-                        size = Size(sheetW, sheetH),
-                        cornerRadius = corner
+                            drawRoundRect(
+                                color = colors.sheetBackground.copy(alpha = (0.94f + 0.06f * p).coerceIn(0f, 1f)),
+                                topLeft = Offset(left, top),
+                                size = Size(sheetW, sheetH),
+                                cornerRadius = corner
+                            )
+                            if (!state.neutralBackground) {
+                                drawRoundRect(
+                                    brush = Brush.verticalGradient(
+                                        colors = listOf(sheetTopTint, Color.Transparent),
+                                        startY = top,
+                                        endY = top + sheetH * 0.52f
+                                    ),
+                                    topLeft = Offset(left, top),
+                                    size = Size(sheetW, sheetH),
+                                    cornerRadius = corner
+                                )
+                            }
+
+                            if (p < 0.995f) {
+                                clipPath.reset()
+                                clipPath.addRoundRect(
+                                    RoundRect(
+                                        left = left,
+                                        top = top,
+                                        right = right,
+                                        bottom = bottom,
+                                        cornerRadius = corner
+                                    )
+                                )
+                                clipPath(clipPath) {
+                                    this@drawWithContent.drawContent()
+                                }
+                                drawRoundRect(
+                                    brush = Brush.verticalGradient(
+                                        colors = listOf(
+                                            rimTop.copy(alpha = rimTop.alpha * (1f - p * 0.6f)),
+                                            rimBottom.copy(alpha = rimBottom.alpha * (1f - p * 0.6f))
+                                        ),
+                                        startY = top,
+                                        endY = bottom
+                                    ),
+                                    topLeft = Offset(left, top),
+                                    size = Size(sheetW, sheetH),
+                                    cornerRadius = corner,
+                                    style = Stroke(width = 1.dp.toPx())
+                                )
+                            } else {
+                                this@drawWithContent.drawContent()
+                            }
+                        }
+                ) {
+                    PlayerStage(
+                        activeTrack = state.activeTrack,
+                        prevTrack = state.prevTrack,
+                        nextTrack = state.nextTrack,
+                        isPlaying = state.isPlaying,
+                        progressFlow = viewModel.playbackProgressFlow,
+                        volume = state.volume,
+                        shuffle = state.shuffle,
+                        repeatMode = state.repeatMode,
+                        sleepMinutesLeft = state.sleepMinutesLeft,
+                        eqPreset = state.eqPreset,
+                        playbackRate = state.playbackRate,
+                        upNextTracks = state.upNextTracks,
+                        manualQueueCount = state.manualQueueIds.size,
+                        neutralBackground = state.neutralBackground,
+                        onTogglePlay = viewModel::togglePlay,
+                        onNext = { viewModel.handlePlayNext(false) },
+                        onPrev = viewModel::handlePlayPrev,
+                        onSeek = viewModel::seekTo,
+                        onVolumeChange = viewModel::setVolume,
+                        onToggleShuffle = viewModel::toggleShuffle,
+                        onCycleRepeat = viewModel::cycleRepeatMode,
+                        onSetSleepTimer = viewModel::setSleepTimer,
+                        onSelectTrack = { viewModel.loadAndPlayTrack(it, true) },
+                        onClearManualQueue = viewModel::clearManualQueue,
+                        onJumpToActiveInList = viewModel::jumpToActive,
+                        onToggleFavorite = viewModel::toggleFavorite,
+                        onOpenLyrics = { viewModel.openLyricsModal(state.activeTrack?.id) },
+                        onOpenRingtoneMaker = { viewModel.openRingtoneModal(state.activeTrack?.id) },
+                        onOpenEqualizer = viewModel::openEqModal,
+                        onOpenEditTrack = { viewModel.openEditModal(state.activeTrack?.id) },
+                        isFullScreen = true,
+                        heroArtAlphaProvider = {
+                            val p = expandProgress.value.coerceIn(0f, 1f)
+                            if (miniArtRect != null && heroArtRect != null) {
+                                if (p >= 0.992f) 1f else 0f
+                            } else {
+                                ((p - 0.25f) / 0.55f).coerceIn(0f, 1f)
+                            }
+                        },
+                        contentRevealProvider = { expandProgress.value.coerceIn(0f, 1f) },
+                        onHeroArtPositioned = { rect ->
+                            heroArtRect = rect.translate(-rootTopLeft)
+                        },
+                        onCloseMobileSheet = { viewModel.setMobileSheetOpen(false) },
+                        collapseNestedScroll = collapseNestedScroll,
+                        modifier = Modifier.fillMaxSize()
                     )
-                    if (!state.neutralBackground) {
-                        drawRoundRect(
-                            brush = Brush.verticalGradient(
-                                colors = listOf(sheetTopTint, Color.Transparent),
-                                startY = top,
-                                endY = top + sheetH * 0.52f
-                            ),
-                            topLeft = Offset(left, top),
-                            size = Size(sheetW, sheetH),
-                            cornerRadius = corner
-                        )
-                    }
-                    if (p < 0.99f) {
-                        drawRoundRect(
-                            brush = Brush.verticalGradient(
-                                colors = listOf(
-                                    rimTop.copy(alpha = rimTop.alpha * (1f - p * 0.6f)),
-                                    rimBottom.copy(alpha = rimBottom.alpha * (1f - p * 0.6f))
-                                ),
-                                startY = top,
-                                endY = bottom
-                            ),
-                            topLeft = Offset(left, top),
-                            size = Size(sheetW, sheetH),
-                            cornerRadius = corner,
-                            style = Stroke(width = 1.dp.toPx())
-                        )
-                    }
                 }
-
-                PlayerStage(
-                    activeTrack = state.activeTrack,
-                    prevTrack = state.prevTrack,
-                    nextTrack = state.nextTrack,
-                    isPlaying = state.isPlaying,
-                    progressFlow = viewModel.playbackProgressFlow,
-                    volume = state.volume,
-                    shuffle = state.shuffle,
-                    repeatMode = state.repeatMode,
-                    sleepMinutesLeft = state.sleepMinutesLeft,
-                    eqPreset = state.eqPreset,
-                    playbackRate = state.playbackRate,
-                    upNextTracks = state.upNextTracks,
-                    manualQueueCount = state.manualQueueIds.size,
-                    neutralBackground = state.neutralBackground,
-                    onTogglePlay = viewModel::togglePlay,
-                    onNext = { viewModel.handlePlayNext(false) },
-                    onPrev = viewModel::handlePlayPrev,
-                    onSeek = viewModel::seekTo,
-                    onVolumeChange = viewModel::setVolume,
-                    onToggleShuffle = viewModel::toggleShuffle,
-                    onCycleRepeat = viewModel::cycleRepeatMode,
-                    onSetSleepTimer = viewModel::setSleepTimer,
-                    onSelectTrack = { viewModel.loadAndPlayTrack(it, true) },
-                    onClearManualQueue = viewModel::clearManualQueue,
-                    onJumpToActiveInList = viewModel::jumpToActive,
-                    onToggleFavorite = viewModel::toggleFavorite,
-                    onOpenLyrics = { viewModel.openLyricsModal(state.activeTrack?.id) },
-                    onOpenRingtoneMaker = { viewModel.openRingtoneModal(state.activeTrack?.id) },
-                    onOpenEqualizer = viewModel::openEqModal,
-                    onOpenEditTrack = { viewModel.openEditModal(state.activeTrack?.id) },
-                    isFullScreen = true,
-                    heroArtAlpha = if (isSharedArtFlightActive) 0f else 1f,
-                    contentRevealProvider = { expandProgress.value.coerceIn(0f, 1f) },
-                    onHeroArtPositioned = { rect ->
-                        heroArtRect = rect.translate(-rootTopLeft)
-                    },
-                    onCloseMobileSheet = { viewModel.setMobileSheetOpen(false) },
-                    collapseNestedScroll = collapseNestedScroll,
-                    modifier = Modifier.fillMaxSize()
-                )
 
                 // Shared floating TrackArtwork flying 1:1 between MiniPlayer and Hero Artwork stage
                 val activeTrack = state.activeTrack
