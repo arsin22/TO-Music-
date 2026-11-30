@@ -18,6 +18,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -105,7 +106,11 @@ fun TrackArtwork(
             .size(size.dp)
             .clip(shape)
             .background(deepBase)
-            .border(1.dp, colors.glassBorderStrong, shape)
+            .border(
+                1.dp,
+                Brush.verticalGradient(listOf(colors.glassRimTop, colors.glassRimBottom)),
+                shape
+            )
     ) {
         if (showFallback) {
             Icon(

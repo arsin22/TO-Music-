@@ -1,8 +1,7 @@
 package com.example.ui.components
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -10,10 +9,12 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -29,11 +30,15 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -72,17 +77,19 @@ fun EqualizerModal(
 ) {
     val colors = LocalAppColors.current
     val s = LocalStrings.current
+    val haptics = LocalAppHaptics.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     ModalBottomSheet(
         onDismissRequest = onClose,
         sheetState = sheetState,
-        containerColor = colors.modalBackground,
+        containerColor = colors.sheetBackground,
         dragHandle = null
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .navigationBarsPadding()
                 .verticalScroll(rememberScrollState())
                 .padding(bottom = 24.dp)
         ) {
@@ -100,50 +107,72 @@ fun EqualizerModal(
                     Icon(
                         imageVector = Icons.Rounded.Tune,
                         contentDescription = null,
-                        tint = colors.accentSkyText,
+                        tint = colors.textStrong,
                         modifier = Modifier.size(18.dp)
                     )
                     Text(
                         text = s.eqTitle,
-                        fontSize = 14.sp,
+                        fontSize = 15.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = colors.textStrong
                     )
                 }
 
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    val resetInteraction = remember { MutableInteractionSource() }
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier
-                            .clip(RoundedCornerShape(12.dp))
-                            .clickable {
-                                onSelectPreset(EqPreset.FLAT)
-                                onChangePlaybackRate(1f)
-                            }
-                            .padding(horizontal = 10.dp, vertical = 10.dp)
+                            .springPressScale(resetInteraction, 0.94f)
+                            .liquidGlass(shape = CircleShape, elevated = true)
+                            .clickable(
+                                interactionSource = resetInteraction,
+                                indication = ripple(),
+                                onClick = {
+                                    haptics.confirm()
+                                    onSelectPreset(EqPreset.FLAT)
+                                    onChangePlaybackRate(1f)
+                                }
+                            )
+                            .padding(horizontal = 12.dp, vertical = 8.dp)
                             .testTag("eq_reset_button")
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Refresh,
                             contentDescription = null,
-                            tint = colors.textMuted,
+                            tint = colors.textSecondary,
                             modifier = Modifier.size(15.dp)
                         )
                         Spacer(modifier = Modifier.width(4.dp))
-                        Text(text = s.reset, fontSize = 12.sp, color = colors.textMuted)
+                        Text(text = s.reset, fontSize = 12.sp, color = colors.textSecondary)
                     }
 
-                    IconButton(onClick = onClose, modifier = Modifier.size(48.dp)) {
+                    val closeInteraction = remember { MutableInteractionSource() }
+                    IconButton(
+                        onClick = {
+                            haptics.tap()
+                            onClose()
+                        },
+                        interactionSource = closeInteraction,
+                        modifier = Modifier
+                            .size(42.dp)
+                            .springPressScale(closeInteraction, 0.90f)
+                            .liquidGlass(shape = CircleShape, elevated = true)
+                    ) {
                         Icon(
                             imageVector = Icons.Rounded.Close,
                             contentDescription = s.close,
-                            tint = colors.textMuted
+                            tint = colors.textMuted,
+                            modifier = Modifier.size(18.dp)
                         )
                     }
                 }
             }
 
-            HorizontalDivider(color = colors.glassBorder)
+            HorizontalDivider(color = colors.hairlineDivider)
 
             Column(
                 modifier = Modifier.padding(20.dp),
@@ -164,29 +193,29 @@ fun EqualizerModal(
                         ) {
                             rowPresets.forEach { item ->
                                 val selected = preset == item
-                                val shape = RoundedCornerShape(12.dp)
+                                val interactionSource = remember { MutableInteractionSource() }
+                                val shape = RoundedCornerShape(16.dp)
                                 Box(
                                     contentAlignment = Alignment.Center,
                                     modifier = Modifier
                                         .weight(1f)
                                         .heightIn(min = 44.dp)
-                                        .clip(shape)
-                                        .background(
-                                            if (selected) colors.accentSky.copy(alpha = 0.2f)
-                                            else colors.glassSurface
+                                        .springPressScale(interactionSource, 0.94f)
+                                        .liquidGlass(shape = shape, elevated = true, selected = selected)
+                                        .clickable(
+                                            interactionSource = interactionSource,
+                                            indication = ripple(),
+                                            onClick = {
+                                                haptics.tap()
+                                                onSelectPreset(item)
+                                            }
                                         )
-                                        .border(
-                                            1.dp,
-                                            if (selected) colors.accentSky.copy(alpha = 0.5f) else colors.glassBorder,
-                                            shape
-                                        )
-                                        .clickable { onSelectPreset(item) }
                                         .testTag("eq_preset_${item.name.lowercase()}")
                                 ) {
                                     Text(
                                         text = item.label(s.isFa),
                                         fontSize = 12.sp,
-                                        fontWeight = FontWeight.Medium,
+                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                                         color = if (selected) colors.textStrong else colors.textSecondary
                                     )
                                 }
@@ -198,9 +227,7 @@ fun EqualizerModal(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(18.dp))
-                        .background(colors.glassInput)
-                        .border(1.dp, colors.glassBorder, RoundedCornerShape(18.dp))
+                        .liquidGlass(shape = RoundedCornerShape(22.dp), elevated = true)
                         .padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
@@ -212,6 +239,7 @@ fun EqualizerModal(
                     )
                     EQ_BANDS.forEachIndexed { idx, band ->
                         val value = gainsDb.getOrElse(idx) { 0 }
+                        var lastTickDb by remember { mutableIntStateOf(value) }
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
@@ -224,7 +252,7 @@ fun EqualizerModal(
                                         fontFamily = JetBrainsMonoFontFamily,
                                         fontSize = 12.sp,
                                         fontWeight = FontWeight.Medium,
-                                        color = colors.textPrimary
+                                        color = colors.textStrong
                                     )
                                 }
                                 Text(
@@ -237,12 +265,19 @@ fun EqualizerModal(
                             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                                 Slider(
                                     value = value.toFloat(),
-                                    onValueChange = { onChangeBand(idx, it.roundToInt()) },
+                                    onValueChange = { raw ->
+                                        val nextDb = raw.roundToInt()
+                                        if (nextDb != lastTickDb) {
+                                            lastTickDb = nextDb
+                                            haptics.tick()
+                                        }
+                                        onChangeBand(idx, nextDb)
+                                    },
                                     valueRange = -12f..12f,
                                     steps = 23,
                                     colors = SliderDefaults.colors(
-                                        thumbColor = colors.accentSky,
-                                        activeTrackColor = colors.accentSky,
+                                        thumbColor = colors.textStrong,
+                                        activeTrackColor = colors.textStrong,
                                         inactiveTrackColor = colors.sliderInactive
                                     ),
                                     modifier = Modifier.weight(1f)
@@ -254,7 +289,7 @@ fun EqualizerModal(
                                     text = if (value > 0) "+$value dB" else "$value dB",
                                     fontFamily = JetBrainsMonoFontFamily,
                                     fontSize = 11.sp,
-                                    color = colors.accentSkyText,
+                                    color = colors.textStrong,
                                     textAlign = TextAlign.End,
                                     modifier = Modifier.width(50.dp)
                                 )
@@ -280,7 +315,8 @@ fun EqualizerModal(
                                 text = "${playbackRate}x",
                                 fontFamily = JetBrainsMonoFontFamily,
                                 fontSize = 12.sp,
-                                color = colors.accentSkyText
+                                fontWeight = FontWeight.SemiBold,
+                                color = colors.textStrong
                             )
                         }
                     }
@@ -292,29 +328,30 @@ fun EqualizerModal(
                         ) {
                             SPEED_OPTIONS.forEach { rate ->
                                 val selected = kotlin.math.abs(playbackRate - rate) < 0.01f
-                                val shape = RoundedCornerShape(12.dp)
+                                val interactionSource = remember { MutableInteractionSource() }
+                                val shape = RoundedCornerShape(14.dp)
                                 Box(
                                     contentAlignment = Alignment.Center,
                                     modifier = Modifier
                                         .weight(1f)
                                         .heightIn(min = 44.dp)
-                                        .clip(shape)
-                                        .background(
-                                            if (selected) colors.accentIndigo.copy(alpha = 0.24f)
-                                            else colors.glassSurface
+                                        .springPressScale(interactionSource, 0.94f)
+                                        .liquidGlass(shape = shape, elevated = true, selected = selected)
+                                        .clickable(
+                                            interactionSource = interactionSource,
+                                            indication = ripple(),
+                                            onClick = {
+                                                haptics.tap()
+                                                onChangePlaybackRate(rate)
+                                            }
                                         )
-                                        .border(
-                                            1.dp,
-                                            if (selected) colors.accentIndigo.copy(alpha = 0.55f) else colors.glassBorder,
-                                            shape
-                                        )
-                                        .clickable { onChangePlaybackRate(rate) }
                                         .testTag("speed_option_${rate}")
                                 ) {
                                     Text(
                                         text = "${rate}x",
                                         fontFamily = JetBrainsMonoFontFamily,
                                         fontSize = 11.sp,
+                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                                         color = if (selected) colors.textStrong else colors.textSecondary
                                     )
                                 }

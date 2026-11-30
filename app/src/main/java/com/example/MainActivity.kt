@@ -104,10 +104,18 @@ import com.example.ui.components.PlayerStage
 import com.example.ui.components.RingtoneMakerModal
 import com.example.ui.components.SettingsModal
 import com.example.ui.components.TrackListPanel
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.material3.ripple
+import com.example.ui.components.LocalAppHaptics
+import com.example.ui.components.LocalReduceMotion
+import com.example.ui.components.liquidGlass
+import com.example.ui.components.rememberAppHaptics
+import com.example.ui.components.springPressScale
 import com.example.ui.theme.Indigo600
 import com.example.ui.theme.LocalAppColors
 import com.example.ui.theme.LocalStrings
 import com.example.ui.theme.ToMusicTheme
+import com.example.ui.theme.resolveIsDarkTheme
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -116,9 +124,9 @@ class MainActivity : ComponentActivity() {
         setContent {
             val viewModel: PlayerViewModel = viewModel()
             val state by viewModel.uiState.collectAsStateWithLifecycle()
+            val isDark = resolveIsDarkTheme(state.themeMode)
 
-            DisposableEffect(state.themeMode) {
-                val isDark = state.themeMode == AppThemeMode.DARK
+            DisposableEffect(isDark) {
                 enableEdgeToEdge(
                     statusBarStyle = if (isDark) {
                         SystemBarStyle.dark(AndroidColor.TRANSPARENT)
@@ -138,7 +146,13 @@ class MainActivity : ComponentActivity() {
                 themeMode = state.themeMode,
                 language = state.appLanguage
             ) {
-                ToMusicApp(viewModel = viewModel)
+                val appHaptics = rememberAppHaptics(enabled = state.touchFeedbackEnabled)
+                CompositionLocalProvider(
+                    LocalAppHaptics provides appHaptics,
+                    LocalReduceMotion provides state.reduceMotion
+                ) {
+                    ToMusicApp(viewModel = viewModel)
+                }
             }
         }
     }
@@ -151,6 +165,7 @@ fun ToMusicApp(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val colors = LocalAppColors.current
     val s = LocalStrings.current
+    val haptics = LocalAppHaptics.current
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val audioPermission = remember { viewModel.requiredAudioPermission() }
@@ -369,33 +384,35 @@ fun ToMusicApp(
                 }
             }
 
-            // Fast 120Hz radial aura layers (no GPU-blocking Modifier.blur)
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(
-                        Brush.radialGradient(
-                            colors = listOf(
-                                ambientGlowColor.copy(alpha = colors.ambientOrbAlpha),
-                                Color.Transparent
-                            ),
-                            radius = 950f
-                        )
-                    )
-            )
-            Box(
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .size(340.dp)
-                    .background(
-                        Brush.radialGradient(
-                            colors = listOf(
-                                colors.accentSky.copy(alpha = colors.secondaryOrbAlpha),
-                                Color.Transparent
+            // Fast 120Hz radial aura layers (optional neutral monochrome override)
+            if (!state.neutralBackground) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.radialGradient(
+                                colors = listOf(
+                                    ambientGlowColor.copy(alpha = colors.ambientOrbAlpha),
+                                    Color.Transparent
+                                ),
+                                radius = 950f
                             )
                         )
-                    )
-            )
+                )
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .size(340.dp)
+                        .background(
+                            Brush.radialGradient(
+                                colors = listOf(
+                                    colors.accentSky.copy(alpha = colors.secondaryOrbAlpha),
+                                    Color.Transparent
+                                )
+                            )
+                        )
+                )
+            }
 
             Column(
                 modifier = Modifier
@@ -458,42 +475,51 @@ fun ToMusicApp(
 
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
+                        val searchInteraction = remember { MutableInteractionSource() }
+                        val searchActive = isSearchOpen || state.searchQuery.isNotEmpty()
                         IconButton(
                             onClick = {
+                                haptics.tap()
                                 if (isSearchOpen && state.searchQuery.isNotEmpty()) {
                                     viewModel.setSearchQuery("")
                                 }
                                 isSearchOpen = !isSearchOpen
                             },
+                            interactionSource = searchInteraction,
                             modifier = Modifier
-                                .size(44.dp)
+                                .size(42.dp)
+                                .springPressScale(searchInteraction, 0.90f)
+                                .liquidGlass(shape = CircleShape, elevated = true, selected = searchActive)
                                 .testTag("header_search_button")
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Search,
                                 contentDescription = s.searchActionDesc,
-                                tint = if (isSearchOpen || state.searchQuery.isNotEmpty()) {
-                                    colors.accentSkyText
-                                } else {
-                                    colors.textSecondary
-                                },
-                                modifier = Modifier.size(22.dp)
+                                tint = if (searchActive) colors.textStrong else colors.textSecondary,
+                                modifier = Modifier.size(20.dp)
                             )
                         }
 
+                        val settingsInteraction = remember { MutableInteractionSource() }
                         IconButton(
-                            onClick = viewModel::openSettingsModal,
+                            onClick = {
+                                haptics.tap()
+                                viewModel.openSettingsModal()
+                            },
+                            interactionSource = settingsInteraction,
                             modifier = Modifier
-                                .size(44.dp)
+                                .size(42.dp)
+                                .springPressScale(settingsInteraction, 0.90f)
+                                .liquidGlass(shape = CircleShape, elevated = true)
                                 .testTag("header_settings_button")
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Settings,
                                 contentDescription = s.settingsDesc,
                                 tint = colors.textSecondary,
-                                modifier = Modifier.size(22.dp)
+                                modifier = Modifier.size(20.dp)
                             )
                         }
                     }
@@ -628,6 +654,8 @@ fun ToMusicApp(
 
                             PlayerStage(
                                 activeTrack = state.activeTrack,
+                                prevTrack = state.prevTrack,
+                                nextTrack = state.nextTrack,
                                 isPlaying = state.isPlaying,
                                 progressFlow = viewModel.playbackProgressFlow,
                                 volume = state.volume,
@@ -638,6 +666,7 @@ fun ToMusicApp(
                                 playbackRate = state.playbackRate,
                                 upNextTracks = state.upNextTracks,
                                 manualQueueCount = state.manualQueueIds.size,
+                                neutralBackground = state.neutralBackground,
                                 onTogglePlay = viewModel::togglePlay,
                                 onNext = { viewModel.handlePlayNext(false) },
                                 onPrev = viewModel::handlePlayPrev,
@@ -685,7 +714,7 @@ fun ToMusicApp(
                                 isImporting = state.isImporting,
                                 hasAudioPermission = state.hasAudioPermission,
                                 showDesktopJumpButton = false,
-                                listBottomPadding = if (showMiniPlayer) 96.dp else 28.dp,
+                                listBottomPadding = if (showMiniPlayer) 108.dp else 28.dp,
                                 onLibraryTabChange = viewModel::setLibraryTab,
                                 onSelectAlbum = viewModel::selectAlbum,
                                 onSelectArtist = viewModel::selectArtist,
@@ -760,6 +789,8 @@ fun ToMusicApp(
             if (expandProgress.value > 0.002f && state.activeTrack != null) {
                 PlayerStage(
                     activeTrack = state.activeTrack,
+                    prevTrack = state.prevTrack,
+                    nextTrack = state.nextTrack,
                     isPlaying = state.isPlaying,
                     progressFlow = viewModel.playbackProgressFlow,
                     volume = state.volume,
@@ -770,6 +801,7 @@ fun ToMusicApp(
                     playbackRate = state.playbackRate,
                     upNextTracks = state.upNextTracks,
                     manualQueueCount = state.manualQueueIds.size,
+                    neutralBackground = state.neutralBackground,
                     onTogglePlay = viewModel::togglePlay,
                     onNext = { viewModel.handlePlayNext(false) },
                     onPrev = viewModel::handlePlayPrev,
@@ -815,9 +847,8 @@ fun ToMusicApp(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier
                             .widthIn(max = 420.dp)
-                            .clip(RoundedCornerShape(16.dp))
+                            .liquidGlass(shape = CircleShape, elevated = true)
                             .background(colors.modalBackground)
-                            .border(1.dp, colors.accentEmerald.copy(alpha = 0.38f), RoundedCornerShape(16.dp))
                             .padding(horizontal = 16.dp, vertical = 12.dp)
                     ) {
                         Icon(
@@ -830,7 +861,7 @@ fun ToMusicApp(
                             text = notice,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Medium,
-                            color = colors.accentEmeraldText
+                            color = colors.textStrong
                         )
                     }
                 }
@@ -838,17 +869,23 @@ fun ToMusicApp(
         }
     }
 
-    // Settings Modal (Appearance, Language, Library Rescan, EQ)
+    // Settings Modal (Appearance, Language, Tactile Experience, Library Rescan, EQ)
     if (state.showSettingsModal) {
         SettingsModal(
             themeMode = state.themeMode,
             appLanguage = state.appLanguage,
+            touchFeedbackEnabled = state.touchFeedbackEnabled,
+            reduceMotion = state.reduceMotion,
+            neutralBackground = state.neutralBackground,
             trackCount = state.allTracks.size,
             hasAudioPermission = state.hasAudioPermission,
             isScanningDevice = state.isScanningDevice,
             isImporting = state.isImporting,
             onSelectThemeMode = viewModel::setThemeMode,
             onSelectLanguage = viewModel::setLanguage,
+            onToggleTouchFeedback = viewModel::setTouchFeedbackEnabled,
+            onToggleReduceMotion = viewModel::setReduceMotion,
+            onToggleNeutralBackground = viewModel::setNeutralBackground,
             onRescanDevice = { viewModel.refreshDeviceLibrary(quiet = false, resetIgnored = true) },
             onRequestAudioPermission = requestAudioAccess,
             onImportManually = openAudioPicker,

@@ -59,6 +59,8 @@ data class PlayerUiState(
     val albumGroups: List<AlbumGroup> = emptyList(),
     val artistGroups: List<ArtistGroup> = emptyList(),
     val upNextTracks: List<TrackEntity> = emptyList(),
+    val prevTrack: TrackEntity? = null,
+    val nextTrack: TrackEntity? = null,
     val activeTrack: TrackEntity? = null,
     val modalTrack: TrackEntity? = null,
     val favoriteCount: Int = 0,
@@ -69,6 +71,9 @@ data class PlayerUiState(
     val hasAudioPermission: Boolean = false,
     val themeMode: AppThemeMode = AppThemeMode.DARK,
     val appLanguage: AppLanguage = AppLanguage.SYSTEM,
+    val touchFeedbackEnabled: Boolean = true,
+    val reduceMotion: Boolean = false,
+    val neutralBackground: Boolean = false,
     val isPlaying: Boolean = false,
     val volume: Float = 0.85f,
     val shuffle: Boolean = false,
@@ -125,6 +130,9 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     private val _hasAudioPermission = MutableStateFlow(repository.hasAudioPermission())
     private val _themeMode = MutableStateFlow(AppThemeMode.DARK)
     private val _appLanguage = MutableStateFlow(AppLanguage.SYSTEM)
+    private val _touchFeedbackEnabled = MutableStateFlow(true)
+    private val _reduceMotion = MutableStateFlow(false)
+    private val _neutralBackground = MutableStateFlow(false)
 
     private val _activeTrackId = MutableStateFlow<String?>(null)
     private val _isPlaying = MutableStateFlow(false)
@@ -181,6 +189,9 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         val hasAudioPermission: Boolean,
         val themeMode: AppThemeMode,
         val appLanguage: AppLanguage,
+        val touchFeedbackEnabled: Boolean,
+        val reduceMotion: Boolean,
+        val neutralBackground: Boolean,
         val jumpSignal: Int,
         val isMobileSheetOpen: Boolean,
         val statusNotice: String?,
@@ -253,8 +264,11 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         },
         combine(_modalTrackId, _showLyricsModal, _showRingtoneModal, _showEqModal, _showEditModal, _showSettingsModal) { arr ->
             arr
+        },
+        combine(_touchFeedbackEnabled, _reduceMotion, _neutralBackground) { a, b, c ->
+            Triple(a, b, c)
         }
-    ) { p1, p2, p3, p4 ->
+    ) { p1, p2, p3, p4, p5 ->
         UiMetaState(
             isInitialLoading = p1[0] as Boolean,
             isImporting = p1[1] as Boolean,
@@ -262,6 +276,9 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             hasAudioPermission = p1[3] as Boolean,
             themeMode = p1[4] as AppThemeMode,
             appLanguage = p2[0] as AppLanguage,
+            touchFeedbackEnabled = p5.first,
+            reduceMotion = p5.second,
+            neutralBackground = p5.third,
             jumpSignal = p2[1] as Int,
             isMobileSheetOpen = p2[2] as Boolean,
             statusNotice = p2[3] as String?,
@@ -301,6 +318,14 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         val upNext = buildUpNext(activeTrack, tracks, filtered, playback.manualQueueIds)
 
         val servicePool = filtered.ifEmpty { tracks }
+        val activePoolIndex = activeTrack?.let { act -> servicePool.indexOfFirst { it.id == act.id } } ?: -1
+        val prevTrack = if (activePoolIndex >= 0 && servicePool.size > 1) {
+            servicePool[(activePoolIndex - 1 + servicePool.size) % servicePool.size]
+        } else null
+        val nextTrack = upNext.firstOrNull() ?: if (activePoolIndex >= 0 && servicePool.size > 1) {
+            servicePool[(activePoolIndex + 1) % servicePool.size]
+        } else null
+
         PlaybackService.orderedPoolIds = servicePool.map { it.id }
         PlaybackService.manualQueueIds = playback.manualQueueIds
         PlaybackService.shuffleEnabled = playback.shuffle
@@ -312,6 +337,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             albumGroups = albums,
             artistGroups = artists,
             upNextTracks = upNext,
+            prevTrack = prevTrack,
+            nextTrack = nextTrack,
             activeTrack = activeTrack,
             modalTrack = modalTrack,
             favoriteCount = tracks.count { it.isFavorite },
@@ -322,6 +349,9 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             hasAudioPermission = meta.hasAudioPermission,
             themeMode = meta.themeMode,
             appLanguage = meta.appLanguage,
+            touchFeedbackEnabled = meta.touchFeedbackEnabled,
+            reduceMotion = meta.reduceMotion,
+            neutralBackground = meta.neutralBackground,
             isPlaying = playback.isPlaying,
             volume = playback.volume,
             shuffle = playback.shuffle,
@@ -381,6 +411,9 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 val appearance = preferences.appearanceSettingsFlow.first()
                 _themeMode.value = appearance.themeMode
                 _appLanguage.value = appearance.language
+                _touchFeedbackEnabled.value = appearance.touchFeedbackEnabled
+                _reduceMotion.value = appearance.reduceMotion
+                _neutralBackground.value = appearance.neutralBackground
 
                 val hasPerm = repository.hasAudioPermission()
                 _hasAudioPermission.value = hasPerm
@@ -440,6 +473,30 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         _appLanguage.value = language
         viewModelScope.launch {
             preferences.saveLanguage(language)
+        }
+    }
+
+    fun setTouchFeedbackEnabled(enabled: Boolean) {
+        if (_touchFeedbackEnabled.value == enabled) return
+        _touchFeedbackEnabled.value = enabled
+        viewModelScope.launch {
+            preferences.saveTouchFeedbackEnabled(enabled)
+        }
+    }
+
+    fun setReduceMotion(enabled: Boolean) {
+        if (_reduceMotion.value == enabled) return
+        _reduceMotion.value = enabled
+        viewModelScope.launch {
+            preferences.saveReduceMotion(enabled)
+        }
+    }
+
+    fun setNeutralBackground(enabled: Boolean) {
+        if (_neutralBackground.value == enabled) return
+        _neutralBackground.value = enabled
+        viewModelScope.launch {
+            preferences.saveNeutralBackground(enabled)
         }
     }
 

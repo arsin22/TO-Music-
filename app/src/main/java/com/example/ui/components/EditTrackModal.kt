@@ -1,7 +1,7 @@
 package com.example.ui.components
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
@@ -31,14 +32,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import com.example.data.model.TrackEntity
-import com.example.ui.theme.Indigo600
 import com.example.ui.theme.LocalAppColors
 import com.example.ui.theme.LocalStrings
 
@@ -50,6 +49,7 @@ fun EditTrackModal(
 ) {
     val colors = LocalAppColors.current
     val s = LocalStrings.current
+    val haptics = LocalAppHaptics.current
 
     var title by remember(track.id) { mutableStateOf(track.title) }
     var artist by remember(track.id) { mutableStateOf(track.artist) }
@@ -59,9 +59,8 @@ fun EditTrackModal(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(24.dp))
+                .liquidGlass(shape = RoundedCornerShape(26.dp), elevated = true)
                 .background(colors.modalBackground)
-                .border(1.dp, colors.glassBorderStrong, RoundedCornerShape(24.dp))
                 .padding(20.dp)
         ) {
             Row(
@@ -71,26 +70,35 @@ fun EditTrackModal(
             ) {
                 Text(
                     text = s.editModalTitle,
-                    fontSize = 15.sp,
+                    fontSize = 16.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = colors.textStrong
                 )
+                val closeInteraction = remember { MutableInteractionSource() }
                 IconButton(
-                    onClick = onClose,
-                    modifier = Modifier.size(48.dp)
+                    onClick = {
+                        haptics.tap()
+                        onClose()
+                    },
+                    interactionSource = closeInteraction,
+                    modifier = Modifier
+                        .size(42.dp)
+                        .springPressScale(closeInteraction, 0.90f)
+                        .liquidGlass(shape = CircleShape, elevated = true)
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Close,
                         contentDescription = s.close,
-                        tint = colors.textMuted
+                        tint = colors.textMuted,
+                        modifier = Modifier.size(18.dp)
                     )
                 }
             }
 
-            Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(14.dp))
 
             val fieldColors = OutlinedTextFieldDefaults.colors(
-                focusedBorderColor = colors.accentSky.copy(alpha = 0.7f),
+                focusedBorderColor = colors.textStrong.copy(alpha = 0.55f),
                 unfocusedBorderColor = colors.glassBorder,
                 focusedContainerColor = colors.glassInput,
                 unfocusedContainerColor = colors.glassInput,
@@ -105,7 +113,7 @@ fun EditTrackModal(
                 onValueChange = { title = it },
                 singleLine = true,
                 colors = fieldColors,
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(16.dp),
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("edit_title_input")
@@ -120,7 +128,7 @@ fun EditTrackModal(
                 onValueChange = { artist = it },
                 singleLine = true,
                 colors = fieldColors,
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(16.dp),
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("edit_artist_input")
@@ -135,7 +143,7 @@ fun EditTrackModal(
                 onValueChange = { album = it },
                 singleLine = true,
                 colors = fieldColors,
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(16.dp),
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("edit_album_input")
@@ -148,8 +156,11 @@ fun EditTrackModal(
                 horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End)
             ) {
                 OutlinedButton(
-                    onClick = onClose,
-                    shape = RoundedCornerShape(14.dp),
+                    onClick = {
+                        haptics.tap()
+                        onClose()
+                    },
+                    shape = CircleShape,
                     modifier = Modifier.heightIn(min = 48.dp)
                 ) {
                     Text(text = s.cancel, color = colors.textSecondary, fontSize = 12.sp)
@@ -158,6 +169,7 @@ fun EditTrackModal(
                 Button(
                     onClick = {
                         if (title.isNotBlank()) {
+                            haptics.confirm()
                             onSave(
                                 track.id,
                                 title.trim(),
@@ -168,8 +180,11 @@ fun EditTrackModal(
                         }
                     },
                     enabled = title.isNotBlank(),
-                    colors = ButtonDefaults.buttonColors(containerColor = Indigo600),
-                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = colors.primaryBtnBg,
+                        contentColor = colors.primaryBtnFg
+                    ),
+                    shape = CircleShape,
                     modifier = Modifier
                         .heightIn(min = 48.dp)
                         .testTag("edit_save_button")

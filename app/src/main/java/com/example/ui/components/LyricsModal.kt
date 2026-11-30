@@ -2,12 +2,14 @@ package com.example.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -62,6 +64,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -77,6 +80,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -91,8 +95,6 @@ import com.example.data.model.TrackEntity
 import com.example.data.model.formatDuration
 import com.example.data.repository.LyricsRepository
 import com.example.ui.PlaybackProgress
-import com.example.ui.theme.Emerald600
-import com.example.ui.theme.Indigo600
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.LocalAppColors
 import com.example.ui.theme.LocalStrings
@@ -102,6 +104,7 @@ import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.round
+import kotlin.math.roundToInt
 
 private val rtlRegex = Regex("""[\u0600-\u06FF]""")
 
@@ -122,6 +125,8 @@ fun LyricsModal(
     val durationSec = progress.durationSec
     val colors = LocalAppColors.current
     val s = LocalStrings.current
+    val haptics = LocalAppHaptics.current
+    val reduceMotion = LocalReduceMotion.current
     val scope = rememberCoroutineScope()
     val cleanedQuery = remember(track.id, track.title, track.artist) {
         LyricsRepository.cleanQueryForDisplay(track.title, track.artist)
@@ -257,12 +262,12 @@ fun LyricsModal(
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val accentColor = Color.hsl(
         track.accentHue.toFloat(),
-        if (colors.isDark) 0.82f else 0.76f,
+        if (colors.isDark) 0.78f else 0.72f,
         if (colors.isDark) 0.56f else 0.46f
     )
     val accentBright = Color.hsl(
         ((track.accentHue + 24) % 360).toFloat(),
-        0.88f,
+        0.84f,
         if (colors.isDark) 0.72f else 0.52f
     )
 
@@ -279,10 +284,10 @@ fun LyricsModal(
                 .background(
                     Brush.radialGradient(
                         colors = listOf(
-                            accentColor.copy(alpha = if (isPlaying) 0.24f else 0.14f),
+                            accentColor.copy(alpha = if (isPlaying) 0.16f else 0.09f),
                             colors.sheetBackground
                         ),
-                        radius = 900f
+                        radius = 960f
                     )
                 )
         ) {
@@ -337,7 +342,7 @@ fun LyricsModal(
 
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         if (savedNotice) {
                             Icon(
@@ -348,59 +353,94 @@ fun LyricsModal(
                             )
                         }
 
+                        val searchInteraction = remember { MutableInteractionSource() }
                         Box(
                             contentAlignment = Alignment.Center,
                             modifier = Modifier
-                                .heightIn(min = 40.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(if (showSearchBar) colors.accentSky.copy(alpha = 0.2f) else colors.glassSurfaceElevated)
-                                .border(
-                                    1.dp,
-                                    if (showSearchBar) colors.accentSky.copy(alpha = 0.45f) else colors.glassBorder,
-                                    RoundedCornerShape(12.dp)
+                                .size(40.dp)
+                                .springPressScale(searchInteraction, 0.92f)
+                                .liquidGlass(
+                                    shape = CircleShape,
+                                    elevated = true,
+                                    selected = showSearchBar
                                 )
-                                .clickable { showSearchBar = !showSearchBar }
-                                .padding(horizontal = 10.dp)
+                                .clickable(
+                                    interactionSource = searchInteraction,
+                                    indication = androidx.compose.material3.ripple(),
+                                    role = Role.Button,
+                                    onClick = {
+                                        haptics.tap()
+                                        showSearchBar = !showSearchBar
+                                    }
+                                )
                                 .testTag("lyrics_search_toggle")
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Search,
                                 contentDescription = s.searchOnlineLyricsDesc,
-                                tint = if (showSearchBar) colors.accentSkyText else colors.textSecondary,
+                                tint = if (showSearchBar) colors.textStrong else colors.textSecondary,
                                 modifier = Modifier.size(18.dp)
                             )
                         }
 
+                        val editInteraction = remember { MutableInteractionSource() }
                         Box(
                             contentAlignment = Alignment.Center,
                             modifier = Modifier
-                                .heightIn(min = 40.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(if (isEditingManual) colors.accentIndigo.copy(alpha = 0.22f) else colors.glassSurfaceElevated)
-                                .border(1.dp, colors.glassBorder, RoundedCornerShape(12.dp))
-                                .clickable { isEditingManual = !isEditingManual }
-                                .padding(horizontal = 10.dp)
+                                .size(40.dp)
+                                .springPressScale(editInteraction, 0.92f)
+                                .liquidGlass(
+                                    shape = CircleShape,
+                                    elevated = true,
+                                    selected = isEditingManual
+                                )
+                                .clickable(
+                                    interactionSource = editInteraction,
+                                    indication = androidx.compose.material3.ripple(),
+                                    role = Role.Button,
+                                    onClick = {
+                                        haptics.tap()
+                                        isEditingManual = !isEditingManual
+                                    }
+                                )
                                 .testTag("lyrics_edit_toggle")
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Edit,
                                 contentDescription = if (isEditingManual) s.viewModeDesc else s.editModeDesc,
-                                tint = colors.textSecondary,
+                                tint = if (isEditingManual) colors.textStrong else colors.textSecondary,
                                 modifier = Modifier.size(17.dp)
                             )
                         }
 
-                        IconButton(onClick = onClose, modifier = Modifier.size(44.dp)) {
+                        val closeInteraction = remember { MutableInteractionSource() }
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .size(40.dp)
+                                .springPressScale(closeInteraction, 0.92f)
+                                .liquidGlass(shape = CircleShape, elevated = true)
+                                .clickable(
+                                    interactionSource = closeInteraction,
+                                    indication = androidx.compose.material3.ripple(),
+                                    role = Role.Button,
+                                    onClick = {
+                                        haptics.tap()
+                                        onClose()
+                                    }
+                                )
+                        ) {
                             Icon(
                                 imageVector = Icons.Rounded.Close,
                                 contentDescription = s.close,
-                                tint = colors.textMuted
+                                tint = colors.textMuted,
+                                modifier = Modifier.size(18.dp)
                             )
                         }
                     }
                 }
 
-                HorizontalDivider(color = colors.glassBorder)
+                HorizontalDivider(color = colors.hairlineDivider)
 
                 // Collapsible Search Bar
                 AnimatedVisibility(visible = showSearchBar) {
@@ -412,7 +452,7 @@ fun LyricsModal(
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         val fieldColors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = colors.accentSky.copy(alpha = 0.65f),
+                            focusedBorderColor = colors.glassRimSelectedTop,
                             unfocusedBorderColor = colors.glassBorder,
                             focusedContainerColor = colors.glassSurface,
                             unfocusedContainerColor = colors.glassSurface,
@@ -429,7 +469,7 @@ fun LyricsModal(
                                 placeholder = { Text(s.songNameHint, fontSize = 12.sp, color = colors.textSubtle) },
                                 singleLine = true,
                                 colors = fieldColors,
-                                shape = RoundedCornerShape(12.dp),
+                                shape = RoundedCornerShape(16.dp),
                                 modifier = Modifier
                                     .weight(1f)
                                     .testTag("lyrics_query_title")
@@ -440,27 +480,36 @@ fun LyricsModal(
                                 placeholder = { Text(s.artistOptionalHint, fontSize = 12.sp, color = colors.textSubtle) },
                                 singleLine = true,
                                 colors = fieldColors,
-                                shape = RoundedCornerShape(12.dp),
+                                shape = RoundedCornerShape(16.dp),
                                 modifier = Modifier
                                     .weight(1f)
                                     .testTag("lyrics_query_artist")
                             )
                         }
+                        val fetchInteraction = remember { MutableInteractionSource() }
                         Button(
-                            onClick = { triggerSearch() },
+                            onClick = {
+                                haptics.tap()
+                                triggerSearch()
+                            },
                             enabled = !isSearching && queryTitle.isNotBlank(),
-                            colors = ButtonDefaults.buttonColors(containerColor = Indigo600, contentColor = Color.White),
-                            shape = RoundedCornerShape(12.dp),
+                            interactionSource = fetchInteraction,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = colors.primaryBtnBg,
+                                contentColor = colors.primaryBtnFg
+                            ),
+                            shape = RoundedCornerShape(16.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .heightIn(min = 44.dp)
+                                .heightIn(min = 46.dp)
+                                .springPressScale(fetchInteraction, 0.97f)
                                 .testTag("lyrics_fetch_online_button")
                         ) {
                             if (isSearching) {
                                 CircularProgressIndicator(
                                     modifier = Modifier.size(16.dp),
                                     strokeWidth = 2.dp,
-                                    color = Color.White
+                                    color = colors.primaryBtnFg
                                 )
                             } else {
                                 Icon(
@@ -473,7 +522,7 @@ fun LyricsModal(
                             Text(
                                 text = if (isSearching) s.searching else s.fetchOnline,
                                 fontSize = 12.sp,
-                                fontWeight = FontWeight.Medium
+                                fontWeight = FontWeight.SemiBold
                             )
                         }
                     }
@@ -523,13 +572,18 @@ fun LyricsModal(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
+                                val clearInteraction = remember { MutableInteractionSource() }
                                 OutlinedButton(
                                     onClick = {
+                                        haptics.tap()
                                         onSaveLyrics(track.id, null, null)
                                         manualText = ""
                                     },
-                                    shape = RoundedCornerShape(12.dp),
-                                    modifier = Modifier.heightIn(min = 44.dp)
+                                    interactionSource = clearInteraction,
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier
+                                        .heightIn(min = 44.dp)
+                                        .springPressScale(clearInteraction, 0.96f)
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.DeleteOutline,
@@ -541,8 +595,10 @@ fun LyricsModal(
                                     Text(s.clearLyrics, fontSize = 12.sp, color = colors.accentRedText)
                                 }
 
+                                val saveInteraction = remember { MutableInteractionSource() }
                                 Button(
                                     onClick = {
+                                        haptics.confirm()
                                         val trimmed = manualText.trim()
                                         val hasTimestamps = Regex("""\[\d{1,2}:\d{2}""").containsMatchIn(trimmed)
                                         onSaveLyrics(
@@ -554,10 +610,15 @@ fun LyricsModal(
                                         showSearchBar = false
                                         flashSaved()
                                     },
-                                    colors = ButtonDefaults.buttonColors(containerColor = Emerald600, contentColor = Color.White),
-                                    shape = RoundedCornerShape(12.dp),
+                                    interactionSource = saveInteraction,
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = colors.primaryBtnBg,
+                                        contentColor = colors.primaryBtnFg
+                                    ),
+                                    shape = RoundedCornerShape(14.dp),
                                     modifier = Modifier
                                         .heightIn(min = 44.dp)
+                                        .springPressScale(saveInteraction, 0.96f)
                                         .testTag("lyrics_save_manual_button")
                                 ) {
                                     Icon(
@@ -566,7 +627,7 @@ fun LyricsModal(
                                         modifier = Modifier.size(16.dp)
                                     )
                                     Spacer(modifier = Modifier.width(6.dp))
-                                    Text(s.saveOfflineLyrics, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                                    Text(s.saveOfflineLyrics, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                                 }
                             }
                         }
@@ -582,9 +643,7 @@ fun LyricsModal(
                                     Column(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .clip(RoundedCornerShape(18.dp))
-                                            .background(colors.accentIndigo.copy(alpha = 0.12f))
-                                            .border(1.dp, colors.accentIndigo.copy(alpha = 0.3f), RoundedCornerShape(18.dp))
+                                            .liquidGlass(shape = RoundedCornerShape(22.dp), elevated = true)
                                             .padding(14.dp),
                                         verticalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
@@ -596,31 +655,42 @@ fun LyricsModal(
                                             Text(
                                                 text = s.onlineResultsHint,
                                                 fontSize = 12.sp,
-                                                fontWeight = FontWeight.Medium,
-                                                color = colors.accentIndigoText
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = colors.textStrong
                                             )
                                             Text(
                                                 text = s.close,
                                                 fontSize = 12.sp,
                                                 color = colors.textMuted,
-                                                modifier = Modifier.clickable { results = emptyList() }
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(8.dp))
+                                                    .clickable {
+                                                        haptics.tap()
+                                                        results = emptyList()
+                                                    }
+                                                    .padding(horizontal = 6.dp, vertical = 2.dp)
                                             )
                                         }
 
                                         results.forEach { item ->
+                                            val itemInteraction = remember(item.id, item.trackName) { MutableInteractionSource() }
                                             Row(
                                                 modifier = Modifier
                                                     .fillMaxWidth()
-                                                    .clip(RoundedCornerShape(14.dp))
-                                                    .background(colors.glassSurfaceElevated)
-                                                    .border(1.dp, colors.glassBorder, RoundedCornerShape(14.dp))
-                                                    .clickable {
-                                                        onSaveLyrics(track.id, item.plainLyrics, item.syncedLyrics)
-                                                        manualText = item.syncedLyrics ?: item.plainLyrics ?: ""
-                                                        results = emptyList()
-                                                        showSearchBar = false
-                                                        flashSaved()
-                                                    }
+                                                    .springPressScale(itemInteraction, 0.97f)
+                                                    .liquidGlass(shape = RoundedCornerShape(16.dp), elevated = false)
+                                                    .clickable(
+                                                        interactionSource = itemInteraction,
+                                                        indication = androidx.compose.material3.ripple(),
+                                                        onClick = {
+                                                            haptics.confirm()
+                                                            onSaveLyrics(track.id, item.plainLyrics, item.syncedLyrics)
+                                                            manualText = item.syncedLyrics ?: item.plainLyrics ?: ""
+                                                            results = emptyList()
+                                                            showSearchBar = false
+                                                            flashSaved()
+                                                        }
+                                                    )
                                                     .padding(12.dp),
                                                 horizontalArrangement = Arrangement.SpaceBetween,
                                                 verticalAlignment = Alignment.CenterVertically
@@ -649,11 +719,16 @@ fun LyricsModal(
                                                 Spacer(modifier = Modifier.width(8.dp))
                                                 Box(
                                                     modifier = Modifier
-                                                        .clip(RoundedCornerShape(8.dp))
-                                                        .background(Indigo600)
-                                                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                                                        .clip(CircleShape)
+                                                        .background(colors.primaryBtnBg)
+                                                        .padding(horizontal = 12.dp, vertical = 6.dp)
                                                 ) {
-                                                    Text(s.select, fontSize = 11.sp, color = Color.White)
+                                                    Text(
+                                                        text = s.select,
+                                                        fontSize = 11.sp,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        color = colors.primaryBtnFg
+                                                    )
                                                 }
                                             }
                                         }
@@ -701,9 +776,7 @@ fun LyricsModal(
                                     Box(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .clip(RoundedCornerShape(22.dp))
-                                            .background(colors.glassSurface)
-                                            .border(1.dp, colors.glassBorder, RoundedCornerShape(22.dp))
+                                            .liquidGlass(shape = RoundedCornerShape(22.dp), elevated = true)
                                             .padding(20.dp)
                                     ) {
                                         Text(
@@ -770,13 +843,13 @@ fun LyricsModal(
                 }
 
                 // Bottom Sync Offset & Playback Scrubber
-                HorizontalDivider(color = colors.glassBorder)
+                HorizontalDivider(color = colors.hairlineDivider)
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .background(colors.glassSurface)
-                        .padding(horizontal = 16.dp, vertical = 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     if (syncedLines.isNotEmpty()) {
                         Row(
@@ -794,15 +867,20 @@ fun LyricsModal(
                                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
+                                    val minusInteraction = remember { MutableInteractionSource() }
                                     Box(
                                         modifier = Modifier
-                                            .clip(RoundedCornerShape(8.dp))
-                                            .background(colors.glassSurfaceElevated)
-                                            .border(1.dp, colors.glassBorder, RoundedCornerShape(8.dp))
-                                            .clickable {
-                                                syncOffsetSec = round((syncOffsetSec - 0.5) * 10.0) / 10.0
-                                            }
-                                            .padding(horizontal = 8.dp, vertical = 5.dp)
+                                            .springPressScale(minusInteraction, 0.92f)
+                                            .liquidGlass(shape = RoundedCornerShape(10.dp), elevated = true)
+                                            .clickable(
+                                                interactionSource = minusInteraction,
+                                                indication = androidx.compose.material3.ripple(),
+                                                onClick = {
+                                                    haptics.tick()
+                                                    syncOffsetSec = round((syncOffsetSec - 0.5) * 10.0) / 10.0
+                                                }
+                                            )
+                                            .padding(horizontal = 10.dp, vertical = 6.dp)
                                     ) {
                                         Text("-0.5s", fontFamily = JetBrainsMonoFontFamily, fontSize = 11.sp, color = colors.textSecondary)
                                     }
@@ -810,20 +888,30 @@ fun LyricsModal(
                                         text = if (syncOffsetSec > 0) "+${"%.1f".format(syncOffsetSec)}s" else "${"%.1f".format(syncOffsetSec)}s",
                                         fontFamily = JetBrainsMonoFontFamily,
                                         fontSize = 11.sp,
-                                        color = colors.accentSkyText,
-                                        modifier = Modifier
-                                            .clickable { syncOffsetSec = 0.0 }
-                                            .padding(horizontal = 6.dp, vertical = 4.dp)
-                                    )
-                                    Box(
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = colors.textStrong,
                                         modifier = Modifier
                                             .clip(RoundedCornerShape(8.dp))
-                                            .background(colors.glassSurfaceElevated)
-                                            .border(1.dp, colors.glassBorder, RoundedCornerShape(8.dp))
                                             .clickable {
-                                                syncOffsetSec = round((syncOffsetSec + 0.5) * 10.0) / 10.0
+                                                haptics.tick()
+                                                syncOffsetSec = 0.0
                                             }
-                                            .padding(horizontal = 8.dp, vertical = 5.dp)
+                                            .padding(horizontal = 6.dp, vertical = 4.dp)
+                                    )
+                                    val plusInteraction = remember { MutableInteractionSource() }
+                                    Box(
+                                        modifier = Modifier
+                                            .springPressScale(plusInteraction, 0.92f)
+                                            .liquidGlass(shape = RoundedCornerShape(10.dp), elevated = true)
+                                            .clickable(
+                                                interactionSource = plusInteraction,
+                                                indication = androidx.compose.material3.ripple(),
+                                                onClick = {
+                                                    haptics.tick()
+                                                    syncOffsetSec = round((syncOffsetSec + 0.5) * 10.0) / 10.0
+                                                }
+                                            )
+                                            .padding(horizontal = 10.dp, vertical = 6.dp)
                                     ) {
                                         Text("+0.5s", fontFamily = JetBrainsMonoFontFamily, fontSize = 11.sp, color = colors.textSecondary)
                                     }
@@ -833,24 +921,44 @@ fun LyricsModal(
                     }
 
                     val effectiveDuration = if (durationSec > 0.0) durationSec else track.durationSec
+                    val playInteraction = remember { MutableInteractionSource() }
+                    val playCorner by animateDpAsState(
+                        targetValue = if (isPlaying) 14.dp else 22.dp,
+                        animationSpec = if (reduceMotion) tween(140) else spring(
+                            dampingRatio = 0.72f,
+                            stiffness = Spring.StiffnessMedium
+                        ),
+                        label = "lyrics_play_corner"
+                    )
+                    var lastScrubTickSec by remember { mutableIntStateOf(-1) }
                     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            IconButton(
-                                onClick = onTogglePlay,
+                            Box(
+                                contentAlignment = Alignment.Center,
                                 modifier = Modifier
-                                    .size(44.dp)
-                                    .clip(CircleShape)
+                                    .size(46.dp)
+                                    .springPressScale(playInteraction, 0.90f)
+                                    .clip(RoundedCornerShape(playCorner))
                                     .background(colors.primaryBtnBg)
+                                    .clickable(
+                                        interactionSource = playInteraction,
+                                        indication = androidx.compose.material3.ripple(),
+                                        role = Role.Button,
+                                        onClick = {
+                                            haptics.tap()
+                                            onTogglePlay()
+                                        }
+                                    )
                             ) {
                                 Icon(
                                     imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                                     contentDescription = if (isPlaying) s.pauseDesc else s.playDesc,
                                     tint = colors.primaryBtnFg,
-                                    modifier = Modifier.size(20.dp)
+                                    modifier = Modifier.size(22.dp)
                                 )
                             }
 
@@ -863,11 +971,18 @@ fun LyricsModal(
 
                             Slider(
                                 value = smoothTimeSec.toFloat().coerceIn(0f, max(1f, effectiveDuration.toFloat())),
-                                onValueChange = { onSeek(it.toDouble()) },
+                                onValueChange = {
+                                    val secBucket = (it / 3f).roundToInt()
+                                    if (secBucket != lastScrubTickSec) {
+                                        lastScrubTickSec = secBucket
+                                        haptics.tick()
+                                    }
+                                    onSeek(it.toDouble())
+                                },
                                 valueRange = 0f..max(1f, effectiveDuration.toFloat()),
                                 colors = SliderDefaults.colors(
                                     thumbColor = colors.primaryBtnBg,
-                                    activeTrackColor = accentColor,
+                                    activeTrackColor = colors.primaryBtnBg,
                                     inactiveTrackColor = colors.sliderInactive
                                 ),
                                 modifier = Modifier.weight(1f)
@@ -900,6 +1015,9 @@ private fun SyncedLyricLineItem(
     onSeekToLine: () -> Unit
 ) {
     val colors = LocalAppColors.current
+    val haptics = LocalAppHaptics.current
+    val reduceMotion = LocalReduceMotion.current
+    val interactionSource = remember { MutableInteractionSource() }
     val lineRtl = remember(line.text) { rtlRegex.containsMatchIn(line.text) }
     val lineDir = if (lineRtl) LayoutDirection.Rtl else LayoutDirection.Ltr
 
@@ -912,7 +1030,11 @@ private fun SyncedLyricLineItem(
     }
 
     val animatedScale by animateFloatAsState(
-        targetValue = if (isCurrent) 1.02f else 0.985f,
+        targetValue = when {
+            reduceMotion -> 1f
+            isCurrent -> 1.02f
+            else -> 0.985f
+        },
         animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
         label = "lyric_scale"
     )
@@ -923,7 +1045,7 @@ private fun SyncedLyricLineItem(
     )
 
     val vocalNorm = vocalEnergy.coerceIn(0f, 1f)
-    val borderAlpha = if (isCurrent) (0.36f + vocalNorm * 0.42f) else 0f
+    val cardShape = RoundedCornerShape(20.dp)
 
     CompositionLocalProvider(LocalLayoutDirection provides lineDir) {
         Row(
@@ -931,14 +1053,22 @@ private fun SyncedLyricLineItem(
                 .fillMaxWidth()
                 .scale(animatedScale)
                 .alpha(animatedAlpha)
-                .clip(RoundedCornerShape(18.dp))
-                .background(if (isCurrent) colors.glassSurfaceElevated else Color.Transparent)
-                .border(
-                    1.dp,
-                    if (isCurrent) accentColor.copy(alpha = borderAlpha) else Color.Transparent,
-                    RoundedCornerShape(18.dp)
+                .springPressScale(interactionSource, 0.97f)
+                .then(
+                    if (isCurrent) {
+                        Modifier.liquidGlass(shape = cardShape, elevated = true, selected = true)
+                    } else {
+                        Modifier.clip(cardShape)
+                    }
                 )
-                .clickable(onClick = onSeekToLine)
+                .clickable(
+                    interactionSource = interactionSource,
+                    indication = androidx.compose.material3.ripple(),
+                    onClick = {
+                        haptics.tick()
+                        onSeekToLine()
+                    }
+                )
                 .padding(horizontal = 16.dp, vertical = 12.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.CenterVertically
@@ -974,7 +1104,7 @@ private fun SyncedLyricLineItem(
                     text = formatDuration(line.timeSec),
                     fontFamily = JetBrainsMonoFontFamily,
                     fontSize = 10.sp,
-                    color = if (isCurrent) colors.accentSkyText.copy(alpha = 0.85f) else colors.textSubtle.copy(alpha = 0.65f)
+                    color = if (isCurrent) colors.textStrong.copy(alpha = 0.85f) else colors.textSubtle.copy(alpha = 0.65f)
                 )
             }
         }

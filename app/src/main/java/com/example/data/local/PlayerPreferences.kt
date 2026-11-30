@@ -27,7 +27,10 @@ data class EqSettingsState(
 
 data class AppearanceSettingsState(
     val themeMode: AppThemeMode = AppThemeMode.DARK,
-    val language: AppLanguage = AppLanguage.SYSTEM
+    val language: AppLanguage = AppLanguage.SYSTEM,
+    val touchFeedbackEnabled: Boolean = true,
+    val reduceMotion: Boolean = false,
+    val neutralBackground: Boolean = false
 )
 
 class PlayerPreferences(private val context: Context) {
@@ -39,6 +42,9 @@ class PlayerPreferences(private val context: Context) {
         val VOLUME = floatPreferencesKey("volume")
         val THEME_MODE = stringPreferencesKey("theme_mode")
         val APP_LANGUAGE = stringPreferencesKey("app_language")
+        val TOUCH_FEEDBACK = booleanPreferencesKey("touch_feedback_enabled")
+        val REDUCE_MOTION = booleanPreferencesKey("reduce_motion_enabled")
+        val NEUTRAL_BACKGROUND = booleanPreferencesKey("neutral_background_enabled")
         val IGNORED_MEDIASTORE_IDS = stringSetPreferencesKey("ignored_mediastore_ids")
     }
 
@@ -66,7 +72,16 @@ class PlayerPreferences(private val context: Context) {
         val theme = AppThemeMode.entries.firstOrNull { it.name == themeName } ?: AppThemeMode.DARK
         val langName = prefs[Keys.APP_LANGUAGE]
         val lang = AppLanguage.entries.firstOrNull { it.name == langName } ?: AppLanguage.SYSTEM
-        AppearanceSettingsState(themeMode = theme, language = lang)
+        val touchFeedback = prefs[Keys.TOUCH_FEEDBACK] ?: true
+        val reduceMotion = prefs[Keys.REDUCE_MOTION] ?: false
+        val neutralBg = prefs[Keys.NEUTRAL_BACKGROUND] ?: false
+        AppearanceSettingsState(
+            themeMode = theme,
+            language = lang,
+            touchFeedbackEnabled = touchFeedback,
+            reduceMotion = reduceMotion,
+            neutralBackground = neutralBg
+        )
     }
 
     suspend fun isSeeded(): Boolean {
@@ -83,6 +98,18 @@ class PlayerPreferences(private val context: Context) {
 
     suspend fun saveLanguage(language: AppLanguage) {
         context.dataStore.edit { it[Keys.APP_LANGUAGE] = language.name }
+    }
+
+    suspend fun saveTouchFeedbackEnabled(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.TOUCH_FEEDBACK] = enabled }
+    }
+
+    suspend fun saveReduceMotion(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.REDUCE_MOTION] = enabled }
+    }
+
+    suspend fun saveNeutralBackground(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.NEUTRAL_BACKGROUND] = enabled }
     }
 
     suspend fun getIgnoredMediaStoreIds(): Set<String> {

@@ -63,6 +63,7 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SwapVert
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
@@ -77,6 +78,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -109,7 +111,6 @@ import com.example.data.model.LibraryTab
 import com.example.data.model.SortMode
 import com.example.data.model.TrackEntity
 import com.example.data.model.formatDuration
-import com.example.ui.theme.Indigo600
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.LocalAppColors
 import com.example.ui.theme.LocalStrings
@@ -168,6 +169,7 @@ fun TrackListPanel(
 ) {
     val colors = LocalAppColors.current
     val s = LocalStrings.current
+    val haptics = LocalAppHaptics.current
     val listState = rememberLazyListState()
     var highlightedId by remember { mutableStateOf<String?>(null) }
     var confirmingBulkDelete by remember { mutableStateOf(false) }
@@ -246,9 +248,7 @@ fun TrackListPanel(
     val panelModifier = if (showDesktopJumpButton) {
         modifier
             .fillMaxSize()
-            .clip(RoundedCornerShape(26.dp))
-            .background(colors.glassSurface)
-            .border(1.dp, colors.glassBorderStrong, RoundedCornerShape(26.dp))
+            .liquidGlass(shape = RoundedCornerShape(28.dp), elevated = true)
     } else {
         modifier.fillMaxSize()
     }
@@ -262,7 +262,7 @@ fun TrackListPanel(
                     .padding(horizontal = 16.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                // 5 Native Filter Chips (no heavy outer box)
+                // 5 Liquid Glass Filter Chips
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -278,29 +278,29 @@ fun TrackListPanel(
                     )
                     tabs.forEach { (tab, icon, count) ->
                         val active = libraryTab == tab
+                        val tabInteraction = remember { MutableInteractionSource() }
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                             modifier = Modifier
                                 .heightIn(min = 38.dp)
-                                .clip(CircleShape)
-                                .background(
-                                    if (active) colors.glassSurfaceSelected
-                                    else colors.glassSurfaceElevated
+                                .springPressScale(tabInteraction, 0.94f)
+                                .liquidGlass(shape = CircleShape, elevated = true, selected = active)
+                                .clickable(
+                                    interactionSource = tabInteraction,
+                                    indication = ripple(),
+                                    onClick = {
+                                        haptics.tap()
+                                        onLibraryTabChange(tab)
+                                    }
                                 )
-                                .border(
-                                    1.dp,
-                                    if (active) colors.accentSky.copy(alpha = 0.40f) else colors.glassBorder,
-                                    CircleShape
-                                )
-                                .clickable { onLibraryTabChange(tab) }
                                 .padding(horizontal = 14.dp)
                                 .testTag("library_tab_${tab.name.lowercase()}")
                         ) {
                             Icon(
                                 imageVector = icon,
                                 contentDescription = null,
-                                tint = if (active) colors.accentSkyText else colors.textMuted,
+                                tint = if (active) colors.textStrong else colors.textMuted,
                                 modifier = Modifier.size(15.dp)
                             )
                             Text(
@@ -315,7 +315,7 @@ fun TrackListPanel(
                                     text = "$count",
                                     fontFamily = JetBrainsMonoFontFamily,
                                     fontSize = 11.sp,
-                                    color = if (active) colors.accentSkyText else colors.textSubtle
+                                    color = if (active) colors.textStrong else colors.textSubtle
                                 )
                             }
                         }
@@ -340,45 +340,59 @@ fun TrackListPanel(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         if (activeTrackId != null && !isSelectionMode && !showDesktopJumpButton) {
+                            val jumpInteraction = remember { MutableInteractionSource() }
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(5.dp),
                                 modifier = Modifier
                                     .heightIn(min = 34.dp)
-                                    .clip(CircleShape)
-                                    .background(colors.glassSurfaceElevated)
-                                    .border(1.dp, colors.accentSky.copy(alpha = 0.35f), CircleShape)
-                                    .clickable { onJumpToActive() }
-                                    .padding(horizontal = 10.dp)
+                                    .springPressScale(jumpInteraction, 0.94f)
+                                    .liquidGlass(shape = CircleShape, elevated = true)
+                                    .clickable(
+                                        interactionSource = jumpInteraction,
+                                        indication = ripple(),
+                                        onClick = {
+                                            haptics.tap()
+                                            onJumpToActive()
+                                        }
+                                    )
+                                    .padding(horizontal = 11.dp)
                                     .testTag("mobile_jump_to_active_button")
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.MyLocation,
                                     contentDescription = s.jumpToActiveDesc,
-                                    tint = colors.accentSkyText,
+                                    tint = colors.textStrong,
                                     modifier = Modifier.size(14.dp)
                                 )
                                 Text(
                                     text = s.activeTrackPill,
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.Medium,
-                                    color = colors.accentSkyText
+                                    color = colors.textStrong
                                 )
                             }
                         }
 
                         if (!isOverviewMode && libraryTab != LibraryTab.RECENT && totalTrackCount > 0) {
                             Box {
+                                val sortInteraction = remember { MutableInteractionSource() }
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(5.dp),
                                     modifier = Modifier
                                         .heightIn(min = 34.dp)
-                                        .clip(CircleShape)
-                                        .background(colors.glassSurfaceElevated)
-                                        .border(1.dp, colors.glassBorder, CircleShape)
-                                        .clickable { showSortMenu = true }
-                                        .padding(horizontal = 10.dp)
+                                        .springPressScale(sortInteraction, 0.94f)
+                                        .liquidGlass(shape = CircleShape, elevated = true)
+                                        .clickable(
+                                            interactionSource = sortInteraction,
+                                            indication = ripple(),
+                                            onClick = {
+                                                haptics.tap()
+                                                showSortMenu = true
+                                            }
+                                        )
+                                        .padding(horizontal = 11.dp)
                                         .testTag("sort_menu_button")
                                 ) {
                                     Icon(
@@ -418,13 +432,14 @@ fun TrackListPanel(
                                                         Icon(
                                                             imageVector = Icons.Rounded.Check,
                                                             contentDescription = null,
-                                                            tint = colors.accentSkyText,
+                                                            tint = colors.textStrong,
                                                             modifier = Modifier.size(16.dp)
                                                         )
                                                     }
                                                 }
                                             },
                                             onClick = {
+                                                haptics.tick()
                                                 onSortChange(mode)
                                                 showSortMenu = false
                                             }
@@ -489,15 +504,13 @@ fun TrackListPanel(
                     )
                 }
 
-                // Device Audio Permission Prompt Card (only if audio permission hasn't been granted yet)
+                // Device Audio Permission Prompt Card
                 AnimatedVisibility(visible = !hasAudioPermission && totalTrackCount > 0) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(colors.accentSky.copy(alpha = 0.12f))
-                            .border(1.dp, colors.accentSky.copy(alpha = 0.30f), RoundedCornerShape(16.dp))
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                            .liquidGlass(shape = RoundedCornerShape(18.dp), elevated = true)
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -519,13 +532,16 @@ fun TrackListPanel(
                         }
                         Spacer(modifier = Modifier.width(8.dp))
                         Button(
-                            onClick = onRequestAudioPermission,
+                            onClick = {
+                                haptics.tap()
+                                onRequestAudioPermission()
+                            },
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = Indigo600,
-                                contentColor = Color.White
+                                containerColor = colors.primaryBtnBg,
+                                contentColor = colors.primaryBtnFg
                             ),
-                            shape = RoundedCornerShape(12.dp),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                            shape = CircleShape,
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
                             modifier = Modifier
                                 .heightIn(min = 40.dp)
                                 .testTag("grant_audio_permission_banner_btn")
@@ -540,9 +556,7 @@ fun TrackListPanel(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(colors.accentIndigo.copy(alpha = 0.14f))
-                            .border(1.dp, colors.accentIndigo.copy(alpha = 0.30f), RoundedCornerShape(14.dp))
+                            .liquidGlass(shape = RoundedCornerShape(16.dp), elevated = true, selected = true)
                             .padding(horizontal = 12.dp, vertical = 8.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
@@ -551,7 +565,7 @@ fun TrackListPanel(
                             text = s.selectedCountLabel(selectedIds.size),
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Medium,
-                            color = colors.accentIndigoText
+                            color = colors.textStrong
                         )
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -561,9 +575,10 @@ fun TrackListPanel(
                                 text = if (allFilteredSelected) s.deselectAll else s.selectAll,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Medium,
-                                color = colors.accentSkyText,
+                                color = colors.textStrong,
                                 modifier = Modifier
                                     .clickable {
+                                        haptics.tick()
                                         if (allFilteredSelected) onClearSelection()
                                         else onSelectAllFiltered()
                                     }
@@ -573,9 +588,11 @@ fun TrackListPanel(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(colors.glassSurfaceElevated)
-                                    .clickable { onExitSelectionMode() }
+                                    .liquidGlass(shape = CircleShape, elevated = true)
+                                    .clickable {
+                                        haptics.tap()
+                                        onExitSelectionMode()
+                                    }
                                     .padding(horizontal = 10.dp, vertical = 5.dp)
                             ) {
                                 Icon(
@@ -591,7 +608,7 @@ fun TrackListPanel(
                 }
             }
 
-            HorizontalDivider(color = colors.glassBorder)
+            HorizontalDivider(color = colors.hairlineDivider)
 
             // Main Scrollable Body with smooth 120Hz tab transitions
             Box(modifier = Modifier.weight(1f)) {
@@ -655,12 +672,15 @@ fun TrackListPanel(
                             ) {
                                 if (!hasAudioPermission) {
                                     Button(
-                                        onClick = onRequestAudioPermission,
+                                        onClick = {
+                                            haptics.tap()
+                                            onRequestAudioPermission()
+                                        },
                                         colors = ButtonDefaults.buttonColors(
-                                            containerColor = Indigo600,
-                                            contentColor = Color.White
+                                            containerColor = colors.primaryBtnBg,
+                                            contentColor = colors.primaryBtnFg
                                         ),
-                                        shape = RoundedCornerShape(14.dp),
+                                        shape = RoundedCornerShape(16.dp),
                                         modifier = Modifier
                                             .heightIn(min = 46.dp)
                                             .testTag("grant_audio_permission_empty_btn")
@@ -671,7 +691,7 @@ fun TrackListPanel(
                                             modifier = Modifier.size(18.dp)
                                         )
                                         Spacer(modifier = Modifier.width(6.dp))
-                                        Text(s.grantPermissionBtn, fontSize = 12.sp)
+                                        Text(s.grantPermissionBtn, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                                     }
                                 } else {
                                     OutlinedButton(
@@ -836,14 +856,29 @@ fun TrackListPanel(
                                         isSelected = isSelected,
                                         isHighlighted = isHighlighted,
                                         onClick = {
-                                            if (isSelectionMode) onToggleTrackSelection(track.id)
-                                            else onSelectTrack(track)
+                                            if (isSelectionMode) {
+                                                haptics.tick()
+                                                onToggleTrackSelection(track.id)
+                                            } else {
+                                                haptics.tap()
+                                                onSelectTrack(track)
+                                            }
                                         },
                                         onLongClick = {
-                                            if (!isSelectionMode) onEnterSelectionWithTrack(track.id)
+                                            if (!isSelectionMode) {
+                                                haptics.heavy()
+                                                onEnterSelectionWithTrack(track.id)
+                                            }
                                         },
-                                        onToggleFavorite = { onToggleFavorite(track.id) },
-                                        onOpenMore = { actionTrack = track }
+                                        onToggleFavorite = {
+                                            haptics.tick()
+                                            onToggleFavorite(track.id)
+                                        },
+                                        onOpenMore = {
+                                            haptics.tap()
+                                            actionTrack = track
+                                        },
+                                        modifier = Modifier.animateItem()
                                     )
                                 }
                             }
@@ -854,6 +889,7 @@ fun TrackListPanel(
 
                 // Desktop/Tablet floating Jump-to-Active pill
                 if (showDesktopJumpButton && activeTrackId != null && !isSelectionMode) {
+                    val desktopJumpInteraction = remember { MutableInteractionSource() }
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -861,24 +897,30 @@ fun TrackListPanel(
                             .align(Alignment.BottomEnd)
                             .padding(16.dp)
                             .heightIn(min = 42.dp)
-                            .clip(CircleShape)
-                            .background(colors.modalBackground)
-                            .border(1.dp, colors.accentSky.copy(alpha = 0.35f), CircleShape)
-                            .clickable(onClick = onJumpToActive)
+                            .springPressScale(desktopJumpInteraction, 0.94f)
+                            .liquidGlass(shape = CircleShape, elevated = true)
+                            .clickable(
+                                interactionSource = desktopJumpInteraction,
+                                indication = ripple(),
+                                onClick = {
+                                    haptics.tap()
+                                    onJumpToActive()
+                                }
+                            )
                             .padding(horizontal = 14.dp, vertical = 10.dp)
                             .testTag("desktop_jump_to_active_button")
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.MyLocation,
                             contentDescription = s.jumpToActiveDesc,
-                            tint = colors.accentSkyText,
+                            tint = colors.textStrong,
                             modifier = Modifier.size(16.dp)
                         )
                         Text(
                             text = s.activeTrackPill,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Medium,
-                            color = colors.accentSkySoft
+                            color = colors.textStrong
                         )
                     }
                 }
@@ -1187,37 +1229,38 @@ private fun TrackRowItem(
     onClick: () -> Unit,
     onLongClick: () -> Unit,
     onToggleFavorite: () -> Unit,
-    onOpenMore: () -> Unit
+    onOpenMore: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val colors = LocalAppColors.current
     val s = LocalStrings.current
+    val interactionSource = remember { MutableInteractionSource() }
 
-    val bgColor = when {
-        isHighlighted -> colors.accentSky.copy(alpha = 0.22f)
-        isSelected -> colors.accentIndigo.copy(alpha = 0.16f)
-        isActive -> colors.glassSurfaceSelected
-        else -> Color.Transparent
-    }
     val hasPill = isHighlighted || isSelected || isActive
-    val rowShape = remember { RoundedCornerShape(16.dp) }
+    val rowShape = remember { RoundedCornerShape(18.dp) }
     val subtitle = remember(track.id, track.artist, track.album) {
         if (track.album.isNotBlank()) "${track.artist} · ${track.album}" else track.artist
     }
 
     Row(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .heightIn(min = 64.dp)
+            .springPressScale(interactionSource, 0.98f)
             .then(
                 if (hasPill) {
-                    Modifier
-                        .clip(rowShape)
-                        .background(bgColor)
+                    Modifier.liquidGlass(
+                        shape = rowShape,
+                        elevated = true,
+                        selected = isActive || isSelected || isHighlighted
+                    )
                 } else {
-                    Modifier
+                    Modifier.clip(rowShape)
                 }
             )
             .combinedClickable(
+                interactionSource = interactionSource,
+                indication = ripple(),
                 onClick = onClick,
                 onLongClick = onLongClick
             )
@@ -1235,7 +1278,7 @@ private fun TrackRowItem(
                 Icon(
                     imageVector = if (isSelected) Icons.Rounded.CheckBox else Icons.Rounded.CheckBoxOutlineBlank,
                     contentDescription = if (isSelected) s.selectedState else s.unselectedState,
-                    tint = if (isSelected) colors.accentIndigo else colors.textSubtle,
+                    tint = if (isSelected) colors.textStrong else colors.textSubtle,
                     modifier = Modifier.size(22.dp)
                 )
             }
@@ -1252,8 +1295,8 @@ private fun TrackRowItem(
                 Text(
                     text = track.title,
                     fontSize = 13.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = if (isActive) colors.accentSkyText else colors.textPrimary,
+                    fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Medium,
+                    color = if (isActive) colors.textStrong else colors.textPrimary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -1332,8 +1375,10 @@ private fun AlbumGridCard(
 ) {
     val colors = LocalAppColors.current
     val s = LocalStrings.current
+    val haptics = LocalAppHaptics.current
     val context = LocalContext.current
-    val shape = remember { RoundedCornerShape(18.dp) }
+    val interactionSource = remember { MutableInteractionSource() }
+    val shape = remember { RoundedCornerShape(20.dp) }
     val coverModel = remember(album.coverFilePath) { resolveCoverModel(album.coverFilePath) }
     var imageError by remember(album.coverFilePath) {
         mutableStateOf(FailedCoverRegistry.isFailed(album.coverFilePath))
@@ -1354,14 +1399,16 @@ private fun AlbumGridCard(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(shape)
-            .background(if (hasActiveTrack) colors.accentSky.copy(alpha = 0.14f) else colors.glassSurfaceElevated)
-            .border(
-                1.dp,
-                if (hasActiveTrack) colors.accentSky.copy(alpha = 0.35f) else colors.glassBorder,
-                shape
+            .springPressScale(interactionSource, 0.96f)
+            .liquidGlass(shape = shape, elevated = true, selected = hasActiveTrack)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = ripple(),
+                onClick = {
+                    haptics.tap()
+                    onClick()
+                }
             )
-            .clickable(onClick = onClick)
             .padding(10.dp)
     ) {
         Box(
@@ -1428,19 +1475,23 @@ private fun ArtistRowCard(
 ) {
     val colors = LocalAppColors.current
     val s = LocalStrings.current
-    val shape = RoundedCornerShape(18.dp)
+    val haptics = LocalAppHaptics.current
+    val interactionSource = remember { MutableInteractionSource() }
+    val shape = RoundedCornerShape(20.dp)
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 66.dp)
-            .clip(shape)
-            .background(if (hasActiveTrack) colors.accentSky.copy(alpha = 0.14f) else colors.glassSurfaceElevated)
-            .border(
-                1.dp,
-                if (hasActiveTrack) colors.accentSky.copy(alpha = 0.35f) else colors.glassBorder,
-                shape
+            .heightIn(min = 68.dp)
+            .springPressScale(interactionSource, 0.97f)
+            .liquidGlass(shape = shape, elevated = true, selected = hasActiveTrack)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = ripple(),
+                onClick = {
+                    haptics.tap()
+                    onClick()
+                }
             )
-            .clickable(onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 10.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
@@ -1622,12 +1673,22 @@ private fun ActionSheetRow(
     textColor: Color = LocalAppColors.current.textSecondary,
     onClick: () -> Unit
 ) {
+    val haptics = LocalAppHaptics.current
+    val interactionSource = remember { MutableInteractionSource() }
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = 48.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .clickable(onClick = onClick)
+            .springPressScale(interactionSource, 0.97f)
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(
+                interactionSource = interactionSource,
+                indication = ripple(),
+                onClick = {
+                    haptics.tap()
+                    onClick()
+                }
+            )
             .padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)

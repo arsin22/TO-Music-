@@ -28,10 +28,10 @@ import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PhoneInTalk
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Checkbox
-import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -43,6 +43,7 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -69,7 +70,6 @@ import com.example.data.model.RingtoneTarget
 import com.example.data.model.TrackEntity
 import com.example.data.model.formatDuration
 import com.example.ui.theme.Emerald400
-import com.example.ui.theme.Indigo600
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.LocalAppColors
 import com.example.ui.theme.LocalStrings
@@ -90,6 +90,7 @@ fun RingtoneMakerModal(
     val context = LocalContext.current
     val colors = LocalAppColors.current
     val s = LocalStrings.current
+    val haptics = LocalAppHaptics.current
     val scope = rememberCoroutineScope()
     val totalSec = remember(track.id, track.durationSec) {
         max(2, floor(track.durationSec).toInt().takeIf { it > 0 } ?: 30)
@@ -145,7 +146,7 @@ fun RingtoneMakerModal(
             onClose()
         },
         sheetState = sheetState,
-        containerColor = colors.modalBackground,
+        containerColor = colors.sheetBackground,
         dragHandle = null
     ) {
         Column(
@@ -164,7 +165,7 @@ fun RingtoneMakerModal(
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = s.ringtoneTitle,
-                        fontSize = 14.sp,
+                        fontSize = 15.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = colors.textStrong,
                         maxLines = 1,
@@ -179,22 +180,29 @@ fun RingtoneMakerModal(
                     )
                 }
 
+                val closeInteraction = remember { MutableInteractionSource() }
                 IconButton(
                     onClick = {
+                        haptics.tap()
                         stopPreview()
                         onClose()
                     },
-                    modifier = Modifier.size(48.dp)
+                    interactionSource = closeInteraction,
+                    modifier = Modifier
+                        .size(42.dp)
+                        .springPressScale(closeInteraction, 0.90f)
+                        .liquidGlass(shape = CircleShape, elevated = true)
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Close,
                         contentDescription = s.close,
-                        tint = colors.textMuted
+                        tint = colors.textMuted,
+                        modifier = Modifier.size(18.dp)
                     )
                 }
             }
 
-            HorizontalDivider(color = colors.glassBorder)
+            HorizontalDivider(color = colors.hairlineDivider)
 
             Column(
                 modifier = Modifier.padding(20.dp),
@@ -211,21 +219,24 @@ fun RingtoneMakerModal(
                     )
                     targets.forEach { (item, icon) ->
                         val selected = target == item
-                        val shape = RoundedCornerShape(16.dp)
+                        val interactionSource = remember { MutableInteractionSource() }
+                        val shape = RoundedCornerShape(18.dp)
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.Center,
                             modifier = Modifier
                                 .weight(1f)
-                                .heightIn(min = 60.dp)
-                                .clip(shape)
-                                .background(if (selected) colors.accentSky.copy(alpha = 0.2f) else colors.glassSurface)
-                                .border(
-                                    1.dp,
-                                    if (selected) colors.accentSky.copy(alpha = 0.55f) else colors.glassBorder,
-                                    shape
+                                .heightIn(min = 62.dp)
+                                .springPressScale(interactionSource, 0.94f)
+                                .liquidGlass(shape = shape, elevated = true, selected = selected)
+                                .clickable(
+                                    interactionSource = interactionSource,
+                                    indication = ripple(),
+                                    onClick = {
+                                        haptics.tap()
+                                        selectTarget(item)
+                                    }
                                 )
-                                .clickable { selectTarget(item) }
                                 .padding(horizontal = 6.dp, vertical = 10.dp)
                                 .testTag("ringtone_target_${item.name.lowercase()}")
                         ) {
@@ -239,7 +250,7 @@ fun RingtoneMakerModal(
                             Text(
                                 text = item.label(s.isFa),
                                 fontSize = 11.sp,
-                                fontWeight = FontWeight.Medium,
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                                 color = if (selected) colors.textStrong else colors.textSecondary,
                                 maxLines = 1
                             )
@@ -250,9 +261,7 @@ fun RingtoneMakerModal(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(18.dp))
-                        .background(colors.glassInput)
-                        .border(1.dp, colors.glassBorder, RoundedCornerShape(18.dp))
+                        .liquidGlass(shape = RoundedCornerShape(22.dp), elevated = true)
                         .padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
@@ -297,6 +306,7 @@ fun RingtoneMakerModal(
                                 onValueChange = {
                                     stopPreview()
                                     val nextStart = it.roundToInt().coerceIn(0, max(0, totalSec - 1))
+                                    if (nextStart != startSec) haptics.tick()
                                     startSec = nextStart
                                     if (endSec <= nextStart) {
                                         endSec = min(totalSec, nextStart + target.maxDurationSec)
@@ -304,8 +314,8 @@ fun RingtoneMakerModal(
                                 },
                                 valueRange = 0f..max(1, totalSec - 1).toFloat(),
                                 colors = SliderDefaults.colors(
-                                    thumbColor = colors.accentSky,
-                                    activeTrackColor = colors.accentSky,
+                                    thumbColor = colors.textStrong,
+                                    activeTrackColor = colors.textStrong,
                                     inactiveTrackColor = colors.sliderInactive
                                 )
                             )
@@ -326,12 +336,14 @@ fun RingtoneMakerModal(
                                 value = endSec.toFloat(),
                                 onValueChange = {
                                     stopPreview()
-                                    endSec = it.roundToInt().coerceIn(startSec + 1, totalSec)
+                                    val nextEnd = it.roundToInt().coerceIn(startSec + 1, totalSec)
+                                    if (nextEnd != endSec) haptics.tick()
+                                    endSec = nextEnd
                                 },
                                 valueRange = 1f..totalSec.toFloat(),
                                 colors = SliderDefaults.colors(
-                                    thumbColor = colors.accentIndigo,
-                                    activeTrackColor = colors.accentIndigo,
+                                    thumbColor = colors.textStrong,
+                                    activeTrackColor = colors.textStrong,
                                     inactiveTrackColor = colors.sliderInactive
                                 )
                             )
@@ -342,7 +354,10 @@ fun RingtoneMakerModal(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(12.dp))
-                            .clickable { fadeEdges = !fadeEdges }
+                            .clickable {
+                                haptics.tick()
+                                fadeEdges = !fadeEdges
+                            }
                             .padding(vertical = 4.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
@@ -353,10 +368,10 @@ fun RingtoneMakerModal(
                             color = colors.textSecondary,
                             modifier = Modifier.weight(1f)
                         )
-                        Checkbox(
+                        Spacer(modifier = Modifier.width(8.dp))
+                        LiquidGlassSwitch(
                             checked = fadeEdges,
-                            onCheckedChange = { fadeEdges = it },
-                            colors = CheckboxDefaults.colors(checkedColor = colors.accentSky)
+                            onCheckedChange = { fadeEdges = it }
                         )
                     }
                 }
@@ -457,6 +472,7 @@ fun RingtoneMakerModal(
 
                     Button(
                         onClick = {
+                            haptics.confirm()
                             stopPreview()
                             errorMsg = null
                             exportedMsg = null
@@ -487,8 +503,11 @@ fun RingtoneMakerModal(
                             }
                         },
                         enabled = !isExporting,
-                        colors = ButtonDefaults.buttonColors(containerColor = Indigo600, contentColor = Color.White),
-                        shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = colors.primaryBtnBg,
+                            contentColor = colors.primaryBtnFg
+                        ),
+                        shape = RoundedCornerShape(16.dp),
                         modifier = Modifier
                             .weight(1f)
                             .heightIn(min = 48.dp)

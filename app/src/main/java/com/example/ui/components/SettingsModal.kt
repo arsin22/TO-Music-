@@ -3,15 +3,14 @@ package com.example.ui.components
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -22,17 +21,12 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Info
-import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.LibraryMusic
-import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Person
-import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.CircularProgressIndicator
@@ -43,8 +37,10 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -69,12 +65,18 @@ import com.example.ui.theme.LocalStrings
 fun SettingsModal(
     themeMode: AppThemeMode,
     appLanguage: AppLanguage,
+    touchFeedbackEnabled: Boolean,
+    reduceMotion: Boolean,
+    neutralBackground: Boolean,
     trackCount: Int,
     hasAudioPermission: Boolean,
     isScanningDevice: Boolean,
     isImporting: Boolean,
     onSelectThemeMode: (AppThemeMode) -> Unit,
     onSelectLanguage: (AppLanguage) -> Unit,
+    onToggleTouchFeedback: (Boolean) -> Unit,
+    onToggleReduceMotion: (Boolean) -> Unit,
+    onToggleNeutralBackground: (Boolean) -> Unit,
     onRescanDevice: () -> Unit,
     onRequestAudioPermission: () -> Unit,
     onImportManually: () -> Unit,
@@ -84,6 +86,7 @@ fun SettingsModal(
 ) {
     val colors = LocalAppColors.current
     val s = LocalStrings.current
+    val haptics = LocalAppHaptics.current
     val context = LocalContext.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
@@ -97,13 +100,12 @@ fun SettingsModal(
             modifier = Modifier
                 .fillMaxWidth()
                 .navigationBarsPadding()
-                .padding(bottom = 16.dp)
+                .padding(bottom = 18.dp)
         ) {
-            // Sheet Top Handle + Title
             Box(
                 modifier = Modifier
                     .padding(top = 10.dp)
-                    .size(width = 38.dp, height = 4.dp)
+                    .size(width = 40.dp, height = 4.dp)
                     .clip(CircleShape)
                     .background(colors.handleBar)
                     .align(Alignment.CenterHorizontally)
@@ -112,100 +114,168 @@ fun SettingsModal(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 12.dp),
+                    .padding(horizontal = 20.dp, vertical = 14.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
                     text = s.settingsTitle,
-                    fontSize = 18.sp,
+                    fontSize = 22.sp,
                     fontWeight = FontWeight.Bold,
                     color = colors.textStrong
                 )
+                val closeInteraction = remember { MutableInteractionSource() }
                 IconButton(
-                    onClick = onClose,
+                    onClick = {
+                        haptics.tap()
+                        onClose()
+                    },
+                    interactionSource = closeInteraction,
                     modifier = Modifier
-                        .size(40.dp)
+                        .size(42.dp)
+                        .springPressScale(closeInteraction, 0.90f)
+                        .liquidGlass(shape = CircleShape, elevated = true)
                         .testTag("settings_close_button")
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Close,
                         contentDescription = s.close,
-                        tint = colors.textMuted
+                        tint = colors.textSecondary,
+                        modifier = Modifier.size(18.dp)
                     )
                 }
             }
 
-            HorizontalDivider(color = colors.glassBorder)
+            HorizontalDivider(color = colors.hairlineDivider)
 
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 16.dp, vertical = 14.dp),
-                verticalArrangement = Arrangement.spacedBy(18.dp)
+                    .padding(horizontal = 18.dp, vertical = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(20.dp)
             ) {
-                // 1. Appearance / Theme
-                SettingsSection(title = s.appearanceSection) {
-                    SettingsOptionRow(
-                        icon = Icons.Rounded.DarkMode,
-                        iconTint = colors.accentIndigo,
-                        title = s.darkThemeTitle,
-                        subtitle = s.darkThemeDesc,
-                        selected = themeMode == AppThemeMode.DARK,
-                        onClick = { onSelectThemeMode(AppThemeMode.DARK) },
-                        modifier = Modifier.testTag("settings_theme_dark")
+                // 1. Appearance pill selector
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = s.appearanceSection,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = colors.textStrong,
+                        modifier = Modifier.padding(horizontal = 4.dp)
                     )
-                    HorizontalDivider(color = colors.glassBorder)
-                    SettingsOptionRow(
-                        icon = Icons.Rounded.LightMode,
-                        iconTint = colors.accentAmber,
-                        title = s.lightThemeTitle,
-                        subtitle = s.lightThemeDesc,
-                        selected = themeMode == AppThemeMode.LIGHT,
-                        onClick = { onSelectThemeMode(AppThemeMode.LIGHT) },
-                        modifier = Modifier.testTag("settings_theme_light")
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        LiquidGlassChoiceChip(
+                            label = s.themeDarkChip,
+                            selected = themeMode == AppThemeMode.DARK,
+                            onClick = { onSelectThemeMode(AppThemeMode.DARK) },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("settings_theme_dark")
+                        )
+                        LiquidGlassChoiceChip(
+                            label = s.themeLightChip,
+                            selected = themeMode == AppThemeMode.LIGHT,
+                            onClick = { onSelectThemeMode(AppThemeMode.LIGHT) },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("settings_theme_light")
+                        )
+                        LiquidGlassChoiceChip(
+                            label = s.themeSystemChip,
+                            selected = themeMode == AppThemeMode.SYSTEM,
+                            onClick = { onSelectThemeMode(AppThemeMode.SYSTEM) },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("settings_theme_system")
+                        )
+                    }
+                }
+
+                // 2. Language pill selector
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = s.languageSection,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = colors.textStrong,
+                        modifier = Modifier.padding(horizontal = 4.dp)
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        LiquidGlassChoiceChip(
+                            label = s.langSystemChip,
+                            selected = appLanguage == AppLanguage.SYSTEM,
+                            onClick = { onSelectLanguage(AppLanguage.SYSTEM) },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("settings_lang_system")
+                        )
+                        LiquidGlassChoiceChip(
+                            label = s.langFaTitle,
+                            selected = appLanguage == AppLanguage.FA,
+                            onClick = { onSelectLanguage(AppLanguage.FA) },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("settings_lang_fa")
+                        )
+                        LiquidGlassChoiceChip(
+                            label = s.langEnTitle,
+                            selected = appLanguage == AppLanguage.EN,
+                            onClick = { onSelectLanguage(AppLanguage.EN) },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("settings_lang_en")
+                        )
+                    }
+                }
+
+                // 3. Experience Toggles (Haptics, Reduce Motion, Neutral Background)
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .liquidGlass(shape = RoundedCornerShape(24.dp), elevated = true)
+                ) {
+                    SettingsToggleRow(
+                        title = s.touchFeedbackTitle,
+                        subtitle = s.touchFeedbackDesc,
+                        checked = touchFeedbackEnabled,
+                        onCheckedChange = onToggleTouchFeedback,
+                        modifier = Modifier.testTag("settings_touch_feedback")
+                    )
+                    HorizontalDivider(
+                        color = colors.hairlineDivider,
+                        modifier = Modifier.padding(horizontal = 18.dp)
+                    )
+                    SettingsToggleRow(
+                        title = s.reduceMotionTitle,
+                        subtitle = s.reduceMotionDesc,
+                        checked = reduceMotion,
+                        onCheckedChange = onToggleReduceMotion,
+                        modifier = Modifier.testTag("settings_reduce_motion")
+                    )
+                    HorizontalDivider(
+                        color = colors.hairlineDivider,
+                        modifier = Modifier.padding(horizontal = 18.dp)
+                    )
+                    SettingsToggleRow(
+                        title = s.neutralBgTitle,
+                        subtitle = s.neutralBgDesc,
+                        checked = neutralBackground,
+                        onCheckedChange = onToggleNeutralBackground,
+                        modifier = Modifier.testTag("settings_neutral_bg")
                     )
                 }
 
-                // 2. Language
-                SettingsSection(title = s.languageSection) {
-                    SettingsOptionRow(
-                        icon = Icons.Rounded.Language,
-                        iconTint = colors.accentSkyText,
-                        title = s.langSystemTitle,
-                        subtitle = s.langSystemDesc,
-                        selected = appLanguage == AppLanguage.SYSTEM,
-                        onClick = { onSelectLanguage(AppLanguage.SYSTEM) },
-                        modifier = Modifier.testTag("settings_lang_system")
-                    )
-                    HorizontalDivider(color = colors.glassBorder)
-                    SettingsOptionRow(
-                        icon = Icons.Rounded.Language,
-                        iconTint = colors.accentEmerald,
-                        title = s.langFaTitle,
-                        subtitle = null,
-                        selected = appLanguage == AppLanguage.FA,
-                        onClick = { onSelectLanguage(AppLanguage.FA) },
-                        modifier = Modifier.testTag("settings_lang_fa")
-                    )
-                    HorizontalDivider(color = colors.glassBorder)
-                    SettingsOptionRow(
-                        icon = Icons.Rounded.Language,
-                        iconTint = colors.accentIndigo,
-                        title = s.langEnTitle,
-                        subtitle = null,
-                        selected = appLanguage == AppLanguage.EN,
-                        onClick = { onSelectLanguage(AppLanguage.EN) },
-                        modifier = Modifier.testTag("settings_lang_en")
-                    )
-                }
-
-                // 3. Sound & Playback
+                // 4. Sound & Playback
                 SettingsSection(title = s.audioSection) {
                     SettingsActionRow(
                         icon = Icons.Rounded.Tune,
-                        iconTint = colors.accentIndigo,
                         title = s.openEqTitle,
                         subtitle = s.openEqDesc,
                         onClick = {
@@ -216,12 +286,11 @@ fun SettingsModal(
                     )
                 }
 
-                // 4. Device Music Library
+                // 5. Device Music Library
                 SettingsSection(title = s.librarySection) {
                     if (!hasAudioPermission) {
                         SettingsActionRow(
                             icon = Icons.Rounded.LibraryMusic,
-                            iconTint = colors.accentSkyText,
                             title = s.permissionTitle,
                             subtitle = s.permissionDesc,
                             onClick = {
@@ -230,11 +299,13 @@ fun SettingsModal(
                             },
                             modifier = Modifier.testTag("settings_grant_permission")
                         )
-                        HorizontalDivider(color = colors.glassBorder)
+                        HorizontalDivider(
+                            color = colors.hairlineDivider,
+                            modifier = Modifier.padding(horizontal = 16.dp)
+                        )
                     }
                     SettingsActionRow(
                         icon = Icons.Rounded.Refresh,
-                        iconTint = colors.accentSkyText,
                         title = s.rescanDeviceTitle,
                         subtitle = if (isScanningDevice) s.scanningLibrary else s.rescanDeviceDesc(trackCount),
                         trailing = if (isScanningDevice) {
@@ -242,7 +313,7 @@ fun SettingsModal(
                                 CircularProgressIndicator(
                                     modifier = Modifier.size(18.dp),
                                     strokeWidth = 2.dp,
-                                    color = colors.accentSkyText
+                                    color = colors.textStrong
                                 )
                             }
                         } else null,
@@ -256,10 +327,12 @@ fun SettingsModal(
                         },
                         modifier = Modifier.testTag("settings_rescan_library")
                     )
-                    HorizontalDivider(color = colors.glassBorder)
+                    HorizontalDivider(
+                        color = colors.hairlineDivider,
+                        modifier = Modifier.padding(horizontal = 16.dp)
+                    )
                     SettingsActionRow(
                         icon = Icons.Rounded.FolderOpen,
-                        iconTint = colors.textSecondary,
                         title = s.importManuallyTitle,
                         subtitle = s.importManuallyDesc,
                         enabled = !isImporting,
@@ -269,10 +342,12 @@ fun SettingsModal(
                         },
                         modifier = Modifier.testTag("settings_import_manual")
                     )
-                    HorizontalDivider(color = colors.glassBorder)
+                    HorizontalDivider(
+                        color = colors.hairlineDivider,
+                        modifier = Modifier.padding(horizontal = 16.dp)
+                    )
                     SettingsActionRow(
                         icon = Icons.Rounded.MusicNote,
-                        iconTint = colors.accentEmerald,
                         title = s.loadStarterTracksBtn,
                         subtitle = null,
                         enabled = !isImporting,
@@ -284,37 +359,36 @@ fun SettingsModal(
                     )
                 }
 
-                // 5. About
+                // 6. About
                 SettingsSection(title = s.aboutSection) {
                     SettingsActionRow(
                         icon = Icons.Rounded.Info,
-                        iconTint = colors.textMuted,
                         title = s.brandName,
                         subtitle = s.versionLabel,
                         onClick = {},
                         enabled = false
                     )
-                    HorizontalDivider(color = colors.glassBorder)
+                    HorizontalDivider(
+                        color = colors.hairlineDivider,
+                        modifier = Modifier.padding(horizontal = 16.dp)
+                    )
                     SettingsActionRow(
                         icon = Icons.Rounded.Person,
-                        iconTint = colors.accentSkyText,
                         title = s.developerLabel,
                         subtitle = null,
                         trailing = {
                             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                                 Box(
                                     modifier = Modifier
-                                        .clip(CircleShape)
-                                        .background(colors.accentSky.copy(alpha = 0.14f))
-                                        .border(1.dp, colors.accentSky.copy(alpha = 0.35f), CircleShape)
-                                        .padding(horizontal = 12.dp, vertical = 5.dp)
+                                        .liquidGlass(shape = CircleShape, elevated = true, selected = true)
+                                        .padding(horizontal = 13.dp, vertical = 6.dp)
                                 ) {
                                     Text(
                                         text = "@Espierz",
                                         fontFamily = JetBrainsMonoFontFamily,
                                         fontSize = 12.sp,
                                         fontWeight = FontWeight.SemiBold,
-                                        color = colors.accentSkyText
+                                        color = colors.textStrong
                                     )
                                 }
                             }
@@ -351,17 +425,15 @@ private fun SettingsSection(
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(
             text = title,
-            fontSize = 12.sp,
+            fontSize = 13.sp,
             fontWeight = FontWeight.SemiBold,
-            color = colors.accentSkyText,
+            color = colors.textMuted,
             modifier = Modifier.padding(horizontal = 6.dp)
         )
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(18.dp))
-                .background(colors.glassSurfaceElevated)
-                .border(1.dp, colors.glassBorder, RoundedCornerShape(18.dp))
+                .liquidGlass(shape = RoundedCornerShape(24.dp), elevated = true)
         ) {
             content()
         }
@@ -369,70 +441,52 @@ private fun SettingsSection(
 }
 
 @Composable
-private fun SettingsOptionRow(
-    icon: ImageVector,
-    iconTint: Color,
+private fun SettingsToggleRow(
     title: String,
-    subtitle: String?,
-    selected: Boolean,
-    onClick: () -> Unit,
+    subtitle: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val colors = LocalAppColors.current
+    val haptics = LocalAppHaptics.current
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .heightIn(min = 56.dp)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 10.dp),
+            .heightIn(min = 66.dp)
+            .clickable {
+                haptics.tick()
+                onCheckedChange(!checked)
+            }
+            .padding(horizontal = 18.dp, vertical = 14.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Row(
-            modifier = Modifier.weight(1f),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .padding(end = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(3.dp)
         ) {
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier
-                    .size(36.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(iconTint.copy(alpha = 0.14f))
-            ) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = iconTint,
-                    modifier = Modifier.size(18.dp)
-                )
-            }
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = title,
-                    fontSize = 13.sp,
-                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                    color = colors.textStrong,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                if (!subtitle.isNullOrBlank()) {
-                    Text(
-                        text = subtitle,
-                        fontSize = 11.sp,
-                        color = colors.textMuted,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
+            Text(
+                text = title,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Medium,
+                color = colors.textStrong,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = subtitle,
+                fontSize = 12.sp,
+                color = colors.textMuted,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
         }
-        Spacer(modifier = Modifier.width(8.dp))
-        Icon(
-            imageVector = if (selected) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
-            contentDescription = null,
-            tint = if (selected) colors.accentSkyText else colors.textSubtle,
-            modifier = Modifier.size(20.dp)
+        LiquidGlassSwitch(
+            checked = checked,
+            onCheckedChange = onCheckedChange
         )
     }
 }
@@ -440,7 +494,6 @@ private fun SettingsOptionRow(
 @Composable
 private fun SettingsActionRow(
     icon: ImageVector,
-    iconTint: Color,
     title: String,
     subtitle: String?,
     onClick: () -> Unit,
@@ -449,12 +502,25 @@ private fun SettingsActionRow(
     trailing: (@Composable () -> Unit)? = null
 ) {
     val colors = LocalAppColors.current
+    val haptics = LocalAppHaptics.current
+    val interactionSource = remember { MutableInteractionSource() }
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .heightIn(min = 54.dp)
-            .clickable(enabled = enabled, onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 10.dp),
+            .heightIn(min = 58.dp)
+            .then(
+                if (enabled) Modifier.springPressScale(interactionSource, 0.98f) else Modifier
+            )
+            .clickable(
+                enabled = enabled,
+                interactionSource = interactionSource,
+                indication = ripple(),
+                onClick = {
+                    haptics.tap()
+                    onClick()
+                }
+            )
+            .padding(horizontal = 16.dp, vertical = 12.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -466,21 +532,20 @@ private fun SettingsActionRow(
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
-                    .size(36.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(iconTint.copy(alpha = 0.14f))
+                    .size(38.dp)
+                    .liquidGlass(shape = RoundedCornerShape(12.dp), elevated = true)
             ) {
                 Icon(
                     imageVector = icon,
                     contentDescription = null,
-                    tint = iconTint,
+                    tint = colors.textPrimary,
                     modifier = Modifier.size(18.dp)
                 )
             }
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = title,
-                    fontSize = 13.sp,
+                    fontSize = 14.sp,
                     fontWeight = FontWeight.Medium,
                     color = colors.textStrong,
                     maxLines = 1,
@@ -489,7 +554,7 @@ private fun SettingsActionRow(
                 if (!subtitle.isNullOrBlank()) {
                     Text(
                         text = subtitle,
-                        fontSize = 11.sp,
+                        fontSize = 12.sp,
                         color = colors.textMuted,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis

@@ -7,7 +7,8 @@ import kotlinx.serialization.Serializable
 
 enum class AppThemeMode {
     DARK,
-    LIGHT
+    LIGHT,
+    SYSTEM
 }
 
 enum class AppLanguage {
