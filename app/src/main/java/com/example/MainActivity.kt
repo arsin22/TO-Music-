@@ -61,6 +61,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -292,14 +293,18 @@ fun ToMusicApp(
     }
 
     val scope = rememberCoroutineScope()
+    val reduceMotion = LocalReduceMotion.current
     val expandProgress = remember { Animatable(if (state.isMobileSheetOpen) 1f else 0f) }
 
-    LaunchedEffect(state.isMobileSheetOpen, state.activeTrack == null) {
+    LaunchedEffect(state.isMobileSheetOpen, state.activeTrack == null, reduceMotion) {
         val target = if (state.isMobileSheetOpen && state.activeTrack != null) 1f else 0f
         if (kotlin.math.abs(expandProgress.value - target) > 0.004f) {
             expandProgress.animateTo(
                 targetValue = target,
-                animationSpec = spring(dampingRatio = 0.88f, stiffness = 360f)
+                animationSpec = if (reduceMotion) tween(160) else spring(
+                    dampingRatio = 0.88f,
+                    stiffness = 360f
+                )
             )
         }
     }
@@ -407,14 +412,12 @@ fun ToMusicApp(
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer {
-                        val p = expandProgress.value
+                        val p = expandProgress.value.coerceIn(0f, 1f)
                         if (p > 0.001f) {
                             val scale = 1f - 0.045f * p
                             scaleX = scale
                             scaleY = scale
                             alpha = (1f - 0.42f * p).coerceIn(0.35f, 1f)
-                            shape = RoundedCornerShape((28f * p).dp)
-                            clip = true
                         }
                     }
                     .statusBarsPadding()
@@ -780,10 +783,8 @@ fun ToMusicApp(
             }
 
             // True 100% Full-Screen 1:1 Interactive Draggable Morphing Now Playing Sheet
-            if (expandProgress.value > 0.002f && state.activeTrack != null) {
-                val p = expandProgress.value
-                val sheetTopCorner = (32f * (1f - p)).coerceAtLeast(0f).dp
-                val sheetShape = RoundedCornerShape(topStart = sheetTopCorner, topEnd = sheetTopCorner)
+            val showFullSheet by remember { derivedStateOf { expandProgress.value > 0.002f } }
+            if (showFullSheet && state.activeTrack != null) {
                 PlayerStage(
                     activeTrack = state.activeTrack,
                     prevTrack = state.prevTrack,
@@ -821,10 +822,9 @@ fun ToMusicApp(
                     modifier = Modifier
                         .fillMaxSize()
                         .graphicsLayer {
-                            translationY = (1f - p) * screenHeightPx
-                            alpha = (p * 3.4f).coerceIn(0.18f, 1f)
-                            shape = sheetShape
-                            clip = true
+                            val p = expandProgress.value
+                            translationY = ((1f - p) * screenHeightPx).coerceAtLeast(0f)
+                            alpha = (p * 3.6f).coerceIn(0.22f, 1f)
                         }
                 )
             }
