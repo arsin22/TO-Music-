@@ -25,6 +25,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -70,12 +71,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -85,6 +92,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.util.lerp
 import kotlinx.coroutines.launch
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
@@ -96,6 +104,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.audio.AudioSpectrumHolder
 import com.example.data.model.AppThemeMode
 import com.example.ui.PlayerViewModel
+import com.example.ui.components.ArtworkSize
 import com.example.ui.components.EditTrackModal
 import com.example.ui.components.EqualizerModal
 import com.example.ui.components.LyricsModal
@@ -103,6 +112,7 @@ import com.example.ui.components.MobileMiniPlayer
 import com.example.ui.components.PlayerStage
 import com.example.ui.components.RingtoneMakerModal
 import com.example.ui.components.SettingsModal
+import com.example.ui.components.TrackArtwork
 import com.example.ui.components.TrackListPanel
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.material3.ripple
@@ -296,6 +306,11 @@ fun ToMusicApp(
     val reduceMotion = LocalReduceMotion.current
     val expandProgress = remember { Animatable(if (state.isMobileSheetOpen) 1f else 0f) }
 
+    var rootTopLeft by remember { mutableStateOf(Offset.Zero) }
+    var miniArtRect by remember { mutableStateOf<Rect?>(null) }
+    var miniBarRect by remember { mutableStateOf<Rect?>(null) }
+    var heroArtRect by remember { mutableStateOf<Rect?>(null) }
+
     LaunchedEffect(state.isMobileSheetOpen, state.activeTrack == null, reduceMotion) {
         val target = if (state.isMobileSheetOpen && state.activeTrack != null) 1f else 0f
         if (kotlin.math.abs(expandProgress.value - target) > 0.004f) {
@@ -303,7 +318,7 @@ fun ToMusicApp(
                 targetValue = target,
                 animationSpec = if (reduceMotion) tween(160) else spring(
                     dampingRatio = 0.88f,
-                    stiffness = 360f
+                    stiffness = 340f
                 )
             )
         }
@@ -327,6 +342,9 @@ fun ToMusicApp(
             modifier = Modifier
                 .fillMaxSize()
                 .background(colors.background)
+                .onGloballyPositioned { coords ->
+                    rootTopLeft = coords.boundsInRoot().topLeft
+                }
         ) {
             val density = LocalDensity.current
             val screenHeightPx = with(density) { maxHeight.toPx().coerceAtLeast(1f) }
@@ -737,6 +755,12 @@ fun ToMusicApp(
                                     .then(if (state.isSelectionMode) Modifier.navigationBarsPadding() else Modifier)
                             )
 
+                            val isSharedArtFlightActive by remember {
+                                derivedStateOf {
+                                    val p = expandProgress.value
+                                    p > 0.004f && p < 0.992f && miniArtRect != null && heroArtRect != null
+                                }
+                            }
                             val active = state.activeTrack
                             if (active != null && !state.isSelectionMode) {
                                 MobileMiniPlayer(
@@ -760,20 +784,27 @@ fun ToMusicApp(
                                         scope.launch {
                                             expandProgress.animateTo(
                                                 targetValue = if (shouldExpand) 1f else 0f,
-                                                animationSpec = spring(dampingRatio = 0.88f, stiffness = 360f),
+                                                animationSpec = if (reduceMotion) tween(160) else spring(
+                                                    dampingRatio = 0.88f,
+                                                    stiffness = 340f
+                                                ),
                                                 initialVelocity = -vy / dragSpanPx
                                             )
                                         }
                                     },
+                                    artAlpha = if (isSharedArtFlightActive) 0f else 1f,
+                                    onArtPositioned = { rect ->
+                                        miniArtRect = rect.translate(-rootTopLeft)
+                                    },
+                                    onBarPositioned = { rect ->
+                                        miniBarRect = rect.translate(-rootTopLeft)
+                                    },
                                     modifier = Modifier
                                         .align(Alignment.BottomCenter)
                                         .graphicsLayer {
-                                            val p = expandProgress.value
-                                            alpha = (1f - p * 3.6f).coerceIn(0f, 1f)
-                                            translationY = -p * 24f
-                                            val miniScale = 1f + 0.03f * p
-                                            scaleX = miniScale
-                                            scaleY = miniScale
+                                            val p = expandProgress.value.coerceIn(0f, 1f)
+                                            alpha = (1f - p * 3.4f).coerceIn(0f, 1f)
+                                            translationY = -p * 18.dp.toPx()
                                         }
                                 )
                             }
@@ -782,9 +813,77 @@ fun ToMusicApp(
                 }
             }
 
-            // True 100% Full-Screen 1:1 Interactive Draggable Morphing Now Playing Sheet
+            // True 100% Full-Screen 1:1 Interactive Draggable Shared-Morph Now Playing Sheet
             val showFullSheet by remember { derivedStateOf { expandProgress.value > 0.002f } }
+            val isSharedArtFlightActive by remember {
+                derivedStateOf {
+                    val p = expandProgress.value
+                    p > 0.004f && p < 0.992f && miniArtRect != null && heroArtRect != null
+                }
+            }
             if (showFullSheet && state.activeTrack != null) {
+                val sheetTopTint = if (colors.isDark) {
+                    Color.White.copy(alpha = 0.065f)
+                } else {
+                    Color.White.copy(alpha = 0.55f)
+                }
+                val rimTop = colors.glassRimTop
+                val rimBottom = colors.glassRimBottom
+
+                // Expanding Liquid Glass Sheet backdrop morphing 1:1 from mini-player capsule to full screen
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val p = expandProgress.value.coerceIn(0f, 1f)
+                    val startBar = miniBarRect ?: Rect(
+                        left = 14.dp.toPx(),
+                        top = size.height - 96.dp.toPx(),
+                        right = size.width - 14.dp.toPx(),
+                        bottom = size.height - 20.dp.toPx()
+                    )
+                    val left = lerp(startBar.left, 0f, p)
+                    val top = lerp(startBar.top, 0f, p)
+                    val right = lerp(startBar.right, size.width, p)
+                    val bottom = lerp(startBar.bottom, size.height, p)
+                    val rPx = (28.dp.toPx() * (1f - p)).coerceAtLeast(0f)
+                    val sheetW = (right - left).coerceAtLeast(1f)
+                    val sheetH = (bottom - top).coerceAtLeast(1f)
+                    val corner = CornerRadius(rPx, rPx)
+
+                    drawRoundRect(
+                        color = colors.sheetBackground.copy(alpha = (0.88f + 0.12f * p).coerceIn(0f, 1f)),
+                        topLeft = Offset(left, top),
+                        size = Size(sheetW, sheetH),
+                        cornerRadius = corner
+                    )
+                    if (!state.neutralBackground) {
+                        drawRoundRect(
+                            brush = Brush.verticalGradient(
+                                colors = listOf(sheetTopTint, Color.Transparent),
+                                startY = top,
+                                endY = top + sheetH * 0.52f
+                            ),
+                            topLeft = Offset(left, top),
+                            size = Size(sheetW, sheetH),
+                            cornerRadius = corner
+                        )
+                    }
+                    if (p < 0.99f) {
+                        drawRoundRect(
+                            brush = Brush.verticalGradient(
+                                colors = listOf(
+                                    rimTop.copy(alpha = rimTop.alpha * (1f - p * 0.6f)),
+                                    rimBottom.copy(alpha = rimBottom.alpha * (1f - p * 0.6f))
+                                ),
+                                startY = top,
+                                endY = bottom
+                            ),
+                            topLeft = Offset(left, top),
+                            size = Size(sheetW, sheetH),
+                            cornerRadius = corner,
+                            style = Stroke(width = 1.dp.toPx())
+                        )
+                    }
+                }
+
                 PlayerStage(
                     activeTrack = state.activeTrack,
                     prevTrack = state.prevTrack,
@@ -817,16 +916,44 @@ fun ToMusicApp(
                     onOpenEqualizer = viewModel::openEqModal,
                     onOpenEditTrack = { viewModel.openEditModal(state.activeTrack?.id) },
                     isFullScreen = true,
+                    heroArtAlpha = if (isSharedArtFlightActive) 0f else 1f,
+                    contentRevealProvider = { expandProgress.value.coerceIn(0f, 1f) },
+                    onHeroArtPositioned = { rect ->
+                        heroArtRect = rect.translate(-rootTopLeft)
+                    },
                     onCloseMobileSheet = { viewModel.setMobileSheetOpen(false) },
                     collapseNestedScroll = collapseNestedScroll,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .graphicsLayer {
-                            val p = expandProgress.value
-                            translationY = ((1f - p) * screenHeightPx).coerceAtLeast(0f)
-                            alpha = (p * 3.6f).coerceIn(0.22f, 1f)
-                        }
+                    modifier = Modifier.fillMaxSize()
                 )
+
+                // Shared floating TrackArtwork flying 1:1 between MiniPlayer and Hero Artwork stage
+                val activeTrack = state.activeTrack
+                val startArt = miniArtRect
+                val endArt = heroArtRect
+                if (isSharedArtFlightActive && activeTrack != null && startArt != null && endArt != null && endArt.width > 1f) {
+                    val endVisualScale = if (state.isPlaying) 1f else 0.92f
+                    val targetArtW = endArt.width * endVisualScale
+                    val targetArtH = endArt.height * endVisualScale
+
+                    TrackArtwork(
+                        title = activeTrack.title,
+                        coverFilePath = activeTrack.coverFilePath,
+                        accentHue = activeTrack.accentHue,
+                        size = ArtworkSize.LG,
+                        isPlaying = state.isPlaying,
+                        modifier = Modifier.graphicsLayer {
+                            val p = expandProgress.value.coerceIn(0f, 1f)
+                            val cx = lerp(startArt.center.x, endArt.center.x, p)
+                            val cy = lerp(startArt.center.y, endArt.center.y, p)
+                            val currW = lerp(startArt.width, targetArtW, p)
+                            val currH = lerp(startArt.height, targetArtH, p)
+                            scaleX = (currW / endArt.width).coerceAtLeast(0.05f)
+                            scaleY = (currH / endArt.height).coerceAtLeast(0.05f)
+                            translationX = cx - endArt.width / 2f
+                            translationY = cy - endArt.height / 2f
+                        }
+                    )
+                }
             }
 
             // Status Notice Toast Banner

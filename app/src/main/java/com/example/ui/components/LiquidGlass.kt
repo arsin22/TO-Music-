@@ -97,7 +97,8 @@ fun rememberAppHaptics(enabled: Boolean): AppHaptics {
 }
 
 /**
- * Tactile specular liquid-glass surface with top catchlight gradient fill and bevel border.
+ * Sculpted iOS-style Liquid Glass surface with diagonal optical refraction, top specular glare,
+ * and layered catchlight bevel border.
  */
 fun Modifier.liquidGlass(
     shape: Shape = RoundedCornerShape(22.dp),
@@ -108,54 +109,70 @@ fun Modifier.liquidGlass(
 ): Modifier = composed {
     val colors = LocalAppColors.current
     val fillBrush = when {
-        highlightTint != null -> Brush.verticalGradient(
+        highlightTint != null -> Brush.linearGradient(
             colors = listOf(
-                highlightTint.copy(alpha = if (colors.isDark) 0.22f else 0.18f),
-                highlightTint.copy(alpha = if (colors.isDark) 0.08f else 0.08f)
+                highlightTint.copy(alpha = if (colors.isDark) 0.26f else 0.20f),
+                highlightTint.copy(alpha = if (colors.isDark) 0.10f else 0.09f),
+                highlightTint.copy(alpha = if (colors.isDark) 0.16f else 0.14f)
             )
         )
-        selected -> Brush.verticalGradient(
+        selected -> Brush.linearGradient(
             colors = listOf(
-                if (colors.isDark) Color.White.copy(alpha = 0.20f) else Color.White.copy(alpha = 0.96f),
+                if (colors.isDark) Color.White.copy(alpha = 0.24f) else Color.White.copy(alpha = 0.98f),
                 colors.glassSurfaceSelected,
-                colors.glassFillBottom.copy(alpha = if (colors.isDark) 0.10f else 0.74f)
+                if (colors.isDark) Color.White.copy(alpha = 0.085f) else Color.White.copy(alpha = 0.72f)
             )
         )
-        elevated -> Brush.verticalGradient(
+        elevated -> Brush.linearGradient(
             colors = listOf(
-                if (colors.isDark) Color.White.copy(alpha = 0.145f) else Color.White.copy(alpha = 0.88f),
+                if (colors.isDark) Color.White.copy(alpha = 0.175f) else Color.White.copy(alpha = 0.92f),
                 colors.glassFillTop,
-                colors.glassFillBottom
+                colors.glassFillBottom,
+                if (colors.isDark) Color.White.copy(alpha = 0.075f) else Color.White.copy(alpha = 0.56f)
             )
         )
-        else -> Brush.verticalGradient(
+        else -> Brush.linearGradient(
             colors = listOf(
                 colors.glassSurfaceElevated,
-                colors.glassSurface
+                colors.glassSurface,
+                if (colors.isDark) Color.White.copy(alpha = 0.04f) else Color.White.copy(alpha = 0.42f)
             )
         )
     }
 
+    val topGlareBrush = Brush.verticalGradient(
+        colors = listOf(
+            Color.White.copy(
+                alpha = when {
+                    selected -> if (colors.isDark) 0.14f else 0.42f
+                    elevated -> if (colors.isDark) 0.095f else 0.34f
+                    else -> if (colors.isDark) 0.055f else 0.20f
+                }
+            ),
+            Color.Transparent
+        )
+    )
+
     val rimBrush = when {
         highlightTint != null -> Brush.linearGradient(
             colors = listOf(
-                highlightTint.copy(alpha = 0.56f),
+                highlightTint.copy(alpha = 0.62f),
                 highlightTint.copy(alpha = 0.16f),
-                highlightTint.copy(alpha = 0.34f)
+                highlightTint.copy(alpha = 0.40f)
             )
         )
         selected -> Brush.linearGradient(
             colors = listOf(
                 colors.glassRimSelectedTop,
                 colors.glassRimSelectedBottom,
-                colors.glassRimSelectedTop.copy(alpha = if (colors.isDark) 0.30f else 0.24f)
+                colors.glassRimSelectedTop.copy(alpha = if (colors.isDark) 0.38f else 0.28f)
             )
         )
         else -> Brush.linearGradient(
             colors = listOf(
                 colors.glassRimTop,
                 colors.glassRimBottom,
-                if (colors.isDark) Color.White.copy(alpha = 0.13f) else Color.White.copy(alpha = 0.65f)
+                if (colors.isDark) Color.White.copy(alpha = 0.18f) else Color.White.copy(alpha = 0.78f)
             )
         )
     }
@@ -163,6 +180,7 @@ fun Modifier.liquidGlass(
     this
         .clip(shape)
         .background(fillBrush)
+        .background(topGlareBrush)
         .border(borderWidth, rimBrush, shape)
 }
 

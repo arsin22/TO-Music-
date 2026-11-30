@@ -932,7 +932,7 @@ fun LyricsModal(
                             Box(
                                 contentAlignment = Alignment.Center,
                                 modifier = Modifier
-                                    .size(46.dp)
+                                    .size(48.dp)
                                     .springPressScale(playInteraction, 0.90f)
                                     .clip(RoundedCornerShape(playCorner))
                                     .background(colors.primaryBtnBg)
@@ -946,11 +946,10 @@ fun LyricsModal(
                                         }
                                     )
                             ) {
-                                Icon(
-                                    imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                                    contentDescription = if (isPlaying) s.pauseDesc else s.playDesc,
+                                ChunkyPlayPauseIcon(
+                                    isPlaying = isPlaying,
                                     tint = colors.primaryBtnFg,
-                                    modifier = Modifier.size(22.dp)
+                                    modifier = Modifier.size(24.dp)
                                 )
                             }
 
@@ -961,7 +960,7 @@ fun LyricsModal(
                                 color = colors.textMuted
                             )
 
-                            Slider(
+                            SleekSlider(
                                 value = smoothTimeSec.toFloat().coerceIn(0f, max(1f, effectiveDuration.toFloat())),
                                 onValueChange = {
                                     val secBucket = (it / 3f).roundToInt()
@@ -972,11 +971,9 @@ fun LyricsModal(
                                     onSeek(it.toDouble())
                                 },
                                 valueRange = 0f..max(1f, effectiveDuration.toFloat()),
-                                colors = SliderDefaults.colors(
-                                    thumbColor = colors.primaryBtnBg,
-                                    activeTrackColor = colors.primaryBtnBg,
-                                    inactiveTrackColor = colors.sliderInactive
-                                ),
+                                thumbColor = colors.primaryBtnBg,
+                                activeTrackColor = colors.primaryBtnBg,
+                                inactiveTrackColor = colors.sliderInactive,
                                 modifier = Modifier.weight(1f)
                             )
 
