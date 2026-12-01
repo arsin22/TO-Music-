@@ -42,6 +42,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -312,6 +313,13 @@ fun PlayerStage(
             .liquidGlass(shape = RoundedCornerShape(28.dp), elevated = true)
     }
 
+    val coverPalette = rememberCoverSeekBarPalette(
+        coverFilePath = activeTrack.coverFilePath,
+        isDark = colors.isDark
+    )
+    val hardwareAccent = if (!neutralBackground && coverPalette.isChromatic) coverPalette.startColor else null
+    val hardwareAccentAlt = if (!neutralBackground && coverPalette.isChromatic) coverPalette.endColor else null
+
     val scrollState = rememberScrollState()
 
     BoxWithConstraints(modifier = rootSurfaceModifier) {
@@ -319,6 +327,49 @@ fun PlayerStage(
         val containerHeightPx = with(density) { maxHeight.toPx().coerceAtLeast(320f) }
         val compactStripHeightPx = with(density) { 82.dp.toPx() }
         val queueTravelPx = (containerHeightPx - compactStripHeightPx).coerceAtLeast(180f)
+
+        // Subtle atmospheric ambient cover orbs (disabled when neutralBackground is enabled)
+        if (isFullScreen && !neutralBackground && hardwareAccent != null) {
+            val topOrbColor = hardwareAccent
+            val bottomOrbColor = hardwareAccentAlt ?: hardwareAccent
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        val rp = contentRevealProvider().coerceIn(0f, 1f)
+                        alpha = rp * (1f - queueProgress.value.coerceIn(0f, 1f) * 0.85f)
+                    }
+            ) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .offset(y = (-40).dp)
+                        .size(360.dp)
+                        .background(
+                            Brush.radialGradient(
+                                colors = listOf(
+                                    topOrbColor.copy(alpha = if (colors.isDark) 0.22f else 0.16f),
+                                    Color.Transparent
+                                )
+                            )
+                        )
+                )
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .offset(x = 40.dp, y = 40.dp)
+                        .size(280.dp)
+                        .background(
+                            Brush.radialGradient(
+                                colors = listOf(
+                                    bottomOrbColor.copy(alpha = if (colors.isDark) 0.14f else 0.10f),
+                                    Color.Transparent
+                                )
+                            )
+                        )
+                )
+            }
+        }
 
         val expandQueue: () -> Unit = {
             haptics.tap()
@@ -413,7 +464,7 @@ fun PlayerStage(
                         translationY = -q * 42.dp.toPx()
                     }
                 }
-                .padding(horizontal = 20.dp, vertical = if (isFullScreen) 10.dp else 18.dp),
+                .padding(horizontal = 20.dp, vertical = if (isFullScreen) 6.dp else 14.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
         // Top Navigation Bar
@@ -598,7 +649,7 @@ fun PlayerStage(
             )
         }
 
-        Spacer(modifier = Modifier.height(if (isFullScreen) 20.dp else 14.dp))
+        Spacer(modifier = Modifier.height(if (isFullScreen) 10.dp else 10.dp))
 
         // Interactive 1:1 Horizontal Artwork Carousel (zero-jump swipe)
         ArtworkCarouselStage(
@@ -608,6 +659,7 @@ fun PlayerStage(
             isPlaying = isPlaying,
             reduceMotion = reduceMotion,
             neutralBackground = neutralBackground,
+            hardwareAccent = hardwareAccent,
             heroArtAlphaProvider = heroArtAlphaProvider,
             onHeroArtPositioned = onHeroArtPositioned,
             onNext = onNext,
@@ -626,15 +678,16 @@ fun PlayerStage(
                 },
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-        Spacer(modifier = Modifier.height(16.dp))
+        Spacer(modifier = Modifier.height(10.dp))
 
         LiveVisualizer(
             isPlaying = isPlaying,
             accentHue = activeTrack.accentHue,
-            playbackRate = playbackRate
+            playbackRate = playbackRate,
+            accentColor = hardwareAccent
         )
 
-        Spacer(modifier = Modifier.height(14.dp))
+        Spacer(modifier = Modifier.height(8.dp))
 
         // Title & Artist with smooth vertical cross-slide
         Row(
@@ -689,7 +742,7 @@ fun PlayerStage(
             )
         }
 
-        Spacer(modifier = Modifier.height(12.dp))
+        Spacer(modifier = Modifier.height(10.dp))
 
         // Cover-Adaptive Liquid Glass Capsule SeekBar
         SeekBarSection(
@@ -700,7 +753,7 @@ fun PlayerStage(
             onSeek = onSeek
         )
 
-        Spacer(modifier = Modifier.height(14.dp))
+        Spacer(modifier = Modifier.height(12.dp))
 
         // Tactile Morphing Transport Cluster + Liquid Glass Control Capsule (LTR)
         CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
@@ -709,7 +762,7 @@ fun PlayerStage(
                     .fillMaxWidth()
                     .widthIn(max = 420.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(14.dp)
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 // Car-Stereo Hold-Scrub Live Floating Speed Pill
                 androidx.compose.animation.AnimatedVisibility(
@@ -748,7 +801,7 @@ fun PlayerStage(
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     val prevInteraction = remember { MutableInteractionSource() }
@@ -758,9 +811,9 @@ fun PlayerStage(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
                             .weight(1f)
-                            .height(66.dp)
+                            .height(64.dp)
                             .springPressScale(prevInteraction, 0.91f)
-                            .liquidGlass(shape = RoundedCornerShape(33.dp), elevated = true, selected = isRewinding)
+                            .liquidGlass(shape = CircleShape, elevated = true, selected = isRewinding)
                             .indication(prevInteraction, prevRipple)
                             .semantics {
                                 role = Role.Button
@@ -821,7 +874,7 @@ fun PlayerStage(
                         ChunkySkipPreviousIcon(
                             tint = colors.textStrong,
                             nudgeTrigger = prevKickCount,
-                            modifier = Modifier.size(34.dp)
+                            modifier = Modifier.size(32.dp)
                         )
                     }
 
@@ -836,7 +889,7 @@ fun PlayerStage(
                         label = "play_btn_press"
                     )
                     val playWidth by animateDpAsState(
-                        targetValue = if (isPlaying) 114.dp else 86.dp,
+                        targetValue = if (isPlaying) 114.dp else 90.dp,
                         animationSpec = if (reduceMotion) tween(160) else spring(
                             dampingRatio = 0.65f,
                             stiffness = 400f
@@ -844,7 +897,7 @@ fun PlayerStage(
                         label = "play_btn_width"
                     )
                     val playCorner by animateDpAsState(
-                        targetValue = if (isPlaying) 22.dp else 35.dp,
+                        targetValue = if (isPlaying) 24.dp else 36.dp,
                         animationSpec = if (reduceMotion) tween(160) else spring(
                             dampingRatio = 0.68f,
                             stiffness = 380f
@@ -852,21 +905,23 @@ fun PlayerStage(
                         label = "play_btn_corner"
                     )
                     val playShape = RoundedCornerShape(playCorner)
+                    val playGlowColor = hardwareAccent?.copy(alpha = if (colors.isDark) 0.44f else 0.28f)
+                        ?: colors.textStrong.copy(alpha = 0.18f)
 
                     Box(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
                             .width(playWidth)
-                            .height(70.dp)
+                            .height(72.dp)
                             .graphicsLayer {
                                 scaleX = playScale
                                 scaleY = playScale
                             }
                             .shadow(
-                                elevation = if (colors.isDark) 12.dp else 7.dp,
+                                elevation = if (colors.isDark) 16.dp else 9.dp,
                                 shape = playShape,
-                                ambientColor = colors.textStrong.copy(alpha = 0.18f),
-                                spotColor = colors.textStrong.copy(alpha = 0.18f)
+                                ambientColor = playGlowColor,
+                                spotColor = playGlowColor
                             )
                             .clip(playShape)
                             .background(colors.primaryBtnBg)
@@ -883,7 +938,7 @@ fun PlayerStage(
                         ChunkyPlayPauseIcon(
                             isPlaying = isPlaying,
                             tint = colors.primaryBtnFg,
-                            modifier = Modifier.size(36.dp)
+                            modifier = Modifier.size(34.dp)
                         )
                     }
 
@@ -894,9 +949,9 @@ fun PlayerStage(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
                             .weight(1f)
-                            .height(66.dp)
+                            .height(64.dp)
                             .springPressScale(nextInteraction, 0.91f)
-                            .liquidGlass(shape = RoundedCornerShape(33.dp), elevated = true, selected = isFastForwarding)
+                            .liquidGlass(shape = CircleShape, elevated = true, selected = isFastForwarding)
                             .indication(nextInteraction, nextRipple)
                             .semantics {
                                 role = Role.Button
@@ -957,96 +1012,134 @@ fun PlayerStage(
                         ChunkySkipNextIcon(
                             tint = colors.textStrong,
                             nudgeTrigger = nextKickCount,
-                            modifier = Modifier.size(34.dp)
+                            modifier = Modifier.size(32.dp)
                         )
                     }
                 }
 
-                // Secondary Liquid Glass Pill Bar: Shuffle / Repeat / Favorite
+                // Unified Full-Width Secondary Liquid Glass Pill Bar: Shuffle / Repeat / Favorite
                 Row(
                     modifier = Modifier
-                        .fillMaxWidth(0.76f)
-                        .height(52.dp)
-                        .liquidGlass(shape = RoundedCornerShape(26.dp), elevated = true)
-                        .padding(horizontal = 8.dp),
-                    horizontalArrangement = Arrangement.SpaceEvenly,
+                        .fillMaxWidth()
+                        .height(54.dp)
+                        .liquidGlass(shape = CircleShape, elevated = true)
+                        .padding(5.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     val shuffleInteraction = remember { MutableInteractionSource() }
-                    IconButton(
-                        onClick = {
-                            haptics.tick()
-                            onToggleShuffle()
-                        },
-                        interactionSource = shuffleInteraction,
+                    Box(
+                        contentAlignment = Alignment.Center,
                         modifier = Modifier
-                            .size(44.dp)
-                            .springPressScale(shuffleInteraction, 0.88f)
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .springPressScale(shuffleInteraction, 0.92f)
                             .then(
-                                if (shuffle) Modifier.liquidGlass(shape = CircleShape, selected = true)
-                                else Modifier.clip(CircleShape)
+                                if (shuffle) {
+                                    Modifier.liquidGlass(
+                                        shape = CircleShape,
+                                        selected = true,
+                                        highlightTint = hardwareAccent
+                                    )
+                                } else {
+                                    Modifier.clip(CircleShape)
+                                }
+                            )
+                            .clickable(
+                                interactionSource = shuffleInteraction,
+                                indication = ripple(),
+                                onClick = {
+                                    haptics.tick()
+                                    onToggleShuffle()
+                                }
                             )
                             .testTag("shuffle_button")
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Shuffle,
                             contentDescription = s.shuffleDesc,
-                            tint = if (shuffle) colors.textStrong else colors.textMuted,
+                            tint = if (shuffle) {
+                                if (hardwareAccent != null) Color.White else colors.textStrong
+                            } else {
+                                colors.textMuted
+                            },
                             modifier = Modifier.size(20.dp)
                         )
                     }
 
                     val repeatInteraction = remember { MutableInteractionSource() }
-                    IconButton(
-                        onClick = {
-                            haptics.tick()
-                            onCycleRepeat()
-                        },
-                        interactionSource = repeatInteraction,
+                    val repeatActive = repeatMode != RepeatMode.OFF
+                    Box(
+                        contentAlignment = Alignment.Center,
                         modifier = Modifier
-                            .size(44.dp)
-                            .springPressScale(repeatInteraction, 0.88f)
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .springPressScale(repeatInteraction, 0.92f)
                             .then(
-                                if (repeatMode != RepeatMode.OFF) Modifier.liquidGlass(shape = CircleShape, selected = true)
-                                else Modifier.clip(CircleShape)
+                                if (repeatActive) {
+                                    Modifier.liquidGlass(
+                                        shape = CircleShape,
+                                        selected = true,
+                                        highlightTint = hardwareAccent
+                                    )
+                                } else {
+                                    Modifier.clip(CircleShape)
+                                }
+                            )
+                            .clickable(
+                                interactionSource = repeatInteraction,
+                                indication = ripple(),
+                                onClick = {
+                                    haptics.tick()
+                                    onCycleRepeat()
+                                }
                             )
                             .testTag("repeat_button")
                     ) {
                         Icon(
                             imageVector = if (repeatMode == RepeatMode.ONE) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
                             contentDescription = s.repeatDesc,
-                            tint = if (repeatMode != RepeatMode.OFF) colors.textStrong else colors.textMuted,
+                            tint = if (repeatActive) {
+                                if (hardwareAccent != null) Color.White else colors.textStrong
+                            } else {
+                                colors.textMuted
+                            },
                             modifier = Modifier.size(20.dp)
                         )
                     }
 
                     val favInteraction = remember { MutableInteractionSource() }
                     val favScale by animateFloatAsState(
-                        targetValue = if (activeTrack.isFavorite) 1.14f else 1f,
+                        targetValue = if (activeTrack.isFavorite) 1.12f else 1f,
                         animationSpec = spring(
                             dampingRatio = Spring.DampingRatioMediumBouncy,
                             stiffness = Spring.StiffnessMedium
                         ),
                         label = "fav_pop"
                     )
-                    IconButton(
-                        onClick = {
-                            haptics.tick()
-                            onToggleFavorite(activeTrack.id)
-                        },
-                        interactionSource = favInteraction,
+                    Box(
+                        contentAlignment = Alignment.Center,
                         modifier = Modifier
-                            .size(44.dp)
-                            .springPressScale(favInteraction, 0.88f)
-                            .graphicsLayer {
-                                scaleX = favScale
-                                scaleY = favScale
-                            }
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .springPressScale(favInteraction, 0.92f)
                             .then(
                                 if (activeTrack.isFavorite) {
-                                    Modifier.liquidGlass(shape = CircleShape, selected = true)
+                                    Modifier.liquidGlass(
+                                        shape = CircleShape,
+                                        selected = true,
+                                        highlightTint = hardwareAccent
+                                    )
                                 } else {
                                     Modifier.clip(CircleShape)
+                                }
+                            )
+                            .clickable(
+                                interactionSource = favInteraction,
+                                indication = ripple(),
+                                onClick = {
+                                    haptics.tick()
+                                    onToggleFavorite(activeTrack.id)
                                 }
                             )
                             .testTag("player_favorite_button")
@@ -1054,60 +1147,76 @@ fun PlayerStage(
                         Icon(
                             imageVector = if (activeTrack.isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
                             contentDescription = if (activeTrack.isFavorite) s.removeFromFavorites else s.addToFavorites,
-                            tint = if (activeTrack.isFavorite) colors.textStrong else colors.textMuted,
-                            modifier = Modifier.size(20.dp)
+                            tint = if (activeTrack.isFavorite) {
+                                if (hardwareAccent != null) Color.White else colors.textStrong
+                            } else {
+                                colors.textMuted
+                            },
+                            modifier = Modifier
+                                .size(20.dp)
+                                .graphicsLayer {
+                                    scaleX = favScale
+                                    scaleY = favScale
+                                }
                         )
                     }
                 }
             }
         }
 
-        Spacer(modifier = Modifier.height(16.dp))
+        Spacer(modifier = Modifier.height(10.dp))
 
-        // 4 Liquid Glass Quick Tool Tiles
+        // Unified 4-Action Matte-Glass Bottom Dock
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .widthIn(max = 440.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                .widthIn(max = 420.dp)
+                .liquidGlass(shape = RoundedCornerShape(26.dp), elevated = true)
+                .padding(horizontal = 6.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
             val hasLyrics = !activeTrack.syncedLyrics.isNullOrBlank() || !activeTrack.plainLyrics.isNullOrBlank()
             val eqActive = eqPreset != EqPreset.FLAT || abs(playbackRate - 1f) > 0.01f
 
-            QuickToolButton(
+            QuickDockButton(
                 label = s.lyrics,
                 icon = Icons.Rounded.Description,
                 selected = hasLyrics,
+                accentDotColor = hardwareAccent,
                 textColor = if (hasLyrics) colors.textStrong else colors.textSecondary,
                 onClick = onOpenLyrics,
                 modifier = Modifier
                     .weight(1f)
                     .testTag("open_lyrics_button")
             )
-            QuickToolButton(
+            QuickDockButton(
                 label = s.equalizer,
                 icon = Icons.Rounded.Tune,
                 selected = eqActive,
+                accentDotColor = hardwareAccent,
                 textColor = if (eqActive) colors.textStrong else colors.textSecondary,
                 onClick = onOpenEqualizer,
                 modifier = Modifier
                     .weight(1f)
                     .testTag("open_eq_button")
             )
-            QuickToolButton(
-                label = s.ringtoneAndAlarm,
+            QuickDockButton(
+                label = s.ringtoneShort,
                 icon = Icons.Rounded.NotificationsActive,
                 selected = false,
+                accentDotColor = hardwareAccent,
                 textColor = colors.textSecondary,
                 onClick = onOpenRingtoneMaker,
                 modifier = Modifier
                     .weight(1f)
                     .testTag("open_ringtone_button")
             )
-            QuickToolButton(
+            QuickDockButton(
                 label = s.edit,
                 icon = Icons.Rounded.Edit,
                 selected = false,
+                accentDotColor = hardwareAccent,
                 textColor = colors.textSecondary,
                 onClick = onOpenEditTrack,
                 modifier = Modifier
@@ -1116,11 +1225,13 @@ fun PlayerStage(
             )
         }
 
-        // Up Next Queue (interactive draggable Liquid Glass sheet on mobile, inline on tablet)
+        // Up Next Queue (compact trigger bar on mobile, inline on tablet)
         if (upNextTracks.isNotEmpty()) {
-            Spacer(modifier = Modifier.height(18.dp))
-            HorizontalDivider(color = colors.hairlineDivider)
-            Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(10.dp))
+            if (!isFullScreen) {
+                HorizontalDivider(color = colors.hairlineDivider)
+                Spacer(modifier = Modifier.height(10.dp))
+            }
 
             val queueHeaderInteraction = remember { MutableInteractionSource() }
             Row(
@@ -1563,6 +1674,7 @@ private fun ArtworkCarouselStage(
     isPlaying: Boolean,
     reduceMotion: Boolean,
     neutralBackground: Boolean,
+    hardwareAccent: Color? = null,
     heroArtAlphaProvider: () -> Float = { 1f },
     onHeroArtPositioned: ((Rect) -> Unit)? = null,
     onNext: () -> Unit,
@@ -1573,7 +1685,7 @@ private fun ArtworkCarouselStage(
     val scope = rememberCoroutineScope()
 
     val artScale by animateFloatAsState(
-        targetValue = if (isPlaying) 1f else 0.92f,
+        targetValue = if (isPlaying) 1f else 0.93f,
         animationSpec = if (reduceMotion) tween(200) else spring(
             dampingRatio = 0.78f,
             stiffness = 320f
@@ -1612,7 +1724,7 @@ private fun ArtworkCarouselStage(
             contentAlignment = Alignment.Center,
             modifier = Modifier
                 .fillMaxWidth()
-                .height(292.dp)
+                .height(276.dp)
                 .pointerInput(activeTrack.id, prevTrack?.id, nextTrack?.id) {
                     val widthPx = size.width.toFloat().coerceAtLeast(300f)
                     detectHorizontalDragGestures(
@@ -1678,18 +1790,24 @@ private fun ArtworkCarouselStage(
             val offset = if (swipedLanded) 0f else dragOffsetPx.value
             val swipeProgress = (offset / containerWidthPx).coerceIn(-1f, 1f)
 
-            // Neutral monochrome glass halo behind artwork (zero purple/hue)
+            // Cover-adaptive frosted hardware halo behind artwork (monochrome when neutralBackground)
             if (!neutralBackground) {
+                val haloColor = hardwareAccent ?: if (colors.isDark) Color.White else Color.White
+                val haloAlpha = if (hardwareAccent != null) {
+                    if (isPlaying) 0.30f else 0.16f
+                } else {
+                    if (colors.isDark) 0.08f else 0.65f
+                }
                 Box(
                     modifier = Modifier
-                        .size(286.dp)
+                        .size(296.dp)
                         .graphicsLayer {
-                            alpha = (if (isPlaying) 0.9f else 0.5f) * (1f - abs(swipeProgress) * 0.4f)
+                            alpha = (if (isPlaying) 1f else 0.72f) * (1f - abs(swipeProgress) * 0.45f)
                         }
                         .background(
                             Brush.radialGradient(
                                 colors = listOf(
-                                    if (colors.isDark) Color.White.copy(alpha = 0.08f) else Color.White.copy(alpha = 0.65f),
+                                    haloColor.copy(alpha = haloAlpha),
                                     Color.Transparent
                                 )
                             )
@@ -2600,24 +2718,26 @@ fun SleekSlider(
 }
 
 @Composable
-private fun QuickToolButton(
+private fun QuickDockButton(
     label: String,
     icon: ImageVector,
     selected: Boolean,
+    accentDotColor: Color?,
     textColor: Color,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val colors = LocalAppColors.current
     val haptics = LocalAppHaptics.current
     val interactionSource = remember { MutableInteractionSource() }
-    val shape = RoundedCornerShape(18.dp)
+    val shape = RoundedCornerShape(20.dp)
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
         modifier = modifier
-            .heightIn(min = 56.dp)
-            .springPressScale(interactionSource, 0.94f)
-            .liquidGlass(shape = shape, elevated = true, selected = selected)
+            .heightIn(min = 54.dp)
+            .springPressScale(interactionSource, 0.93f)
+            .clip(shape)
             .clickable(
                 interactionSource = interactionSource,
                 indication = ripple(),
@@ -2626,19 +2746,30 @@ private fun QuickToolButton(
                     onClick()
                 }
             )
-            .padding(horizontal = 6.dp, vertical = 8.dp)
+            .padding(horizontal = 4.dp, vertical = 7.dp)
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = textColor,
-            modifier = Modifier.size(18.dp)
-        )
-        Spacer(modifier = Modifier.height(4.dp))
+        Box(contentAlignment = Alignment.TopEnd) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = textColor,
+                modifier = Modifier.size(19.dp)
+            )
+            if (selected) {
+                Box(
+                    modifier = Modifier
+                        .offset(x = 5.dp, y = (-2).dp)
+                        .size(5.dp)
+                        .clip(CircleShape)
+                        .background(accentDotColor ?: colors.textStrong)
+                )
+            }
+        }
+        Spacer(modifier = Modifier.height(5.dp))
         Text(
             text = label,
             fontSize = 11.sp,
-            fontWeight = FontWeight.Medium,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
             color = textColor,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
@@ -2651,6 +2782,7 @@ fun MobileMiniPlayer(
     activeTrack: TrackEntity,
     isPlaying: Boolean,
     progressFlow: StateFlow<PlaybackProgress>,
+    neutralBackground: Boolean = false,
     onTogglePlay: () -> Unit,
     onNext: () -> Unit,
     onExpand: () -> Unit,
@@ -2662,18 +2794,27 @@ fun MobileMiniPlayer(
     modifier: Modifier = Modifier
 ) {
     val colors = LocalAppColors.current
-    val s = LocalStrings.current
     val haptics = LocalAppHaptics.current
     val reduceMotion = LocalReduceMotion.current
     val capsuleInteraction = remember { MutableInteractionSource() }
-    val capsuleShape = RoundedCornerShape(28.dp)
+    val capsuleShape = RoundedCornerShape(26.dp)
     var miniNextKick by remember { mutableIntStateOf(0) }
+
+    val coverPalette = rememberCoverSeekBarPalette(
+        coverFilePath = activeTrack.coverFilePath,
+        isDark = colors.isDark
+    )
+    val progressAccent = if (!neutralBackground && coverPalette.isChromatic) {
+        coverPalette.startColor
+    } else {
+        colors.textStrong
+    }
 
     Box(
         modifier = modifier
             .fillMaxWidth()
             .navigationBarsPadding()
-            .padding(horizontal = 14.dp, vertical = 10.dp)
+            .padding(horizontal = 14.dp, vertical = 8.dp)
     ) {
         Column(
             modifier = Modifier
@@ -2719,7 +2860,7 @@ fun MobileMiniPlayer(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 66.dp)
+                    .heightIn(min = 62.dp)
                     .clickable(
                         interactionSource = capsuleInteraction,
                         indication = ripple(),
@@ -2728,7 +2869,7 @@ fun MobileMiniPlayer(
                             onExpand()
                         }
                     )
-                    .padding(start = 12.dp, end = 10.dp, top = 8.dp, bottom = 6.dp),
+                    .padding(start = 12.dp, end = 10.dp, top = 7.dp, bottom = 5.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
@@ -2839,7 +2980,7 @@ fun MobileMiniPlayer(
             MiniProgressLine(
                 fallbackDurationSec = activeTrack.durationSec,
                 progressFlow = progressFlow,
-                accent = colors.textStrong,
+                accent = progressAccent,
                 inactiveColor = colors.sliderInactive
             )
         }

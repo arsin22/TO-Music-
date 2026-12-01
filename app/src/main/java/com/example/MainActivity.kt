@@ -15,6 +15,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -23,11 +24,15 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -39,6 +44,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -49,8 +55,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.MyLocation
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.WifiOff
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
@@ -107,6 +114,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.audio.AudioSpectrumHolder
 import com.example.data.model.AppThemeMode
+import com.example.data.model.LibraryTab
 import com.example.ui.PlayerViewModel
 import com.example.ui.components.ArtworkSize
 import com.example.ui.components.EditTrackModal
@@ -183,7 +191,7 @@ fun ToMusicApp(
     val lifecycleOwner = LocalLifecycleOwner.current
     val audioPermission = remember { viewModel.requiredAudioPermission() }
     var askedPermissionOnce by remember { mutableStateOf(false) }
-    var isSearchOpen by remember { mutableStateOf(false) }
+    var isControlsExpanded by remember { mutableStateOf(false) }
     var isAppInForeground by remember { mutableStateOf(true) }
     var isTwoPaneLayout by remember { mutableStateOf(false) }
 
@@ -289,7 +297,7 @@ fun ToMusicApp(
             state.selectedAlbum != null ||
             state.selectedArtist != null ||
             state.isSelectionMode ||
-            isSearchOpen ||
+            isControlsExpanded ||
             state.searchQuery.isNotEmpty()
     ) {
         when {
@@ -300,9 +308,9 @@ fun ToMusicApp(
             state.selectedArtist != null -> viewModel.selectArtist(null)
             state.searchQuery.isNotEmpty() -> {
                 viewModel.setSearchQuery("")
-                isSearchOpen = false
+                isControlsExpanded = false
             }
-            isSearchOpen -> isSearchOpen = false
+            isControlsExpanded -> isControlsExpanded = false
         }
     }
 
@@ -469,18 +477,19 @@ fun ToMusicApp(
                     }
                     .statusBarsPadding()
             ) {
-                // Clean Native Top App Bar (Title + Search + Settings)
+                // Ultra-clean Compact Native Top Bar (Brand + optional active-filter hint + Single Controls Toggle)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(56.dp)
+                        .height(54.dp)
                         .padding(horizontal = 16.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.weight(1f)
                     ) {
                         CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                             Text(
@@ -512,54 +521,62 @@ fun ToMusicApp(
                                 )
                             }
                         }
-                    }
 
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        val searchInteraction = remember { MutableInteractionSource() }
-                        val searchActive = isSearchOpen || state.searchQuery.isNotEmpty()
-                        IconButton(
-                            onClick = {
-                                haptics.tap()
-                                if (isSearchOpen && state.searchQuery.isNotEmpty()) {
-                                    viewModel.setSearchQuery("")
-                                }
-                                isSearchOpen = !isSearchOpen
-                            },
-                            interactionSource = searchInteraction,
-                            modifier = Modifier
-                                .size(42.dp)
-                                .springPressScale(searchInteraction, 0.90f)
-                                .liquidGlass(shape = CircleShape, elevated = true, selected = searchActive)
-                                .testTag("header_search_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Search,
-                                contentDescription = s.searchActionDesc,
-                                tint = if (searchActive) colors.textStrong else colors.textSecondary,
-                                modifier = Modifier.size(20.dp)
+                        val hasActiveFilter = !isControlsExpanded &&
+                            (state.libraryTab != LibraryTab.ALL || state.searchQuery.isNotEmpty())
+                        AnimatedVisibility(visible = hasActiveFilter) {
+                            val badgeLabel = if (state.searchQuery.isNotEmpty()) {
+                                state.searchQuery
+                            } else {
+                                state.libraryTab.label(s.isFa)
+                            }
+                            Text(
+                                text = badgeLabel,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = colors.textStrong,
+                                maxLines = 1,
+                                modifier = Modifier
+                                    .liquidGlass(shape = CircleShape, elevated = true, selected = true)
+                                    .clickable {
+                                        haptics.tap()
+                                        isControlsExpanded = true
+                                    }
+                                    .padding(horizontal = 10.dp, vertical = 4.dp)
                             )
                         }
+                    }
 
-                        val settingsInteraction = remember { MutableInteractionSource() }
-                        IconButton(
-                            onClick = {
-                                haptics.tap()
-                                viewModel.openSettingsModal()
+                    val controlsInteraction = remember { MutableInteractionSource() }
+                    val hasFilterOrSearch = state.libraryTab != LibraryTab.ALL || state.searchQuery.isNotEmpty()
+                    IconButton(
+                        onClick = {
+                            haptics.tap()
+                            isControlsExpanded = !isControlsExpanded
+                        },
+                        interactionSource = controlsInteraction,
+                        modifier = Modifier
+                            .size(42.dp)
+                            .springPressScale(controlsInteraction, 0.90f)
+                            .liquidGlass(
+                                shape = CircleShape,
+                                elevated = true,
+                                selected = isControlsExpanded || hasFilterOrSearch
+                            )
+                            .testTag("library_controls_toggle")
+                    ) {
+                        AnimatedContent(
+                            targetState = isControlsExpanded,
+                            transitionSpec = {
+                                (fadeIn(tween(150)) + scaleIn(initialScale = 0.8f)) togetherWith
+                                    (fadeOut(tween(110)) + scaleOut(targetScale = 0.8f))
                             },
-                            interactionSource = settingsInteraction,
-                            modifier = Modifier
-                                .size(42.dp)
-                                .springPressScale(settingsInteraction, 0.90f)
-                                .liquidGlass(shape = CircleShape, elevated = true)
-                                .testTag("header_settings_button")
-                        ) {
+                            label = "controls_toggle_icon"
+                        ) { expanded ->
                             Icon(
-                                imageVector = Icons.Rounded.Settings,
-                                contentDescription = s.settingsDesc,
-                                tint = colors.textSecondary,
+                                imageVector = if (expanded) Icons.Rounded.Close else Icons.Rounded.Tune,
+                                contentDescription = s.libraryControlsDesc,
+                                tint = if (expanded || hasFilterOrSearch) colors.textStrong else colors.textSecondary,
                                 modifier = Modifier.size(20.dp)
                             )
                         }
@@ -654,7 +671,8 @@ fun ToMusicApp(
                                 selectedAlbum = state.selectedAlbum,
                                 selectedArtist = state.selectedArtist,
                                 searchQuery = state.searchQuery,
-                                isSearchOpen = isSearchOpen,
+                                isSearchOpen = isControlsExpanded,
+                                isControlsExpanded = isControlsExpanded,
                                 sortMode = state.sortMode,
                                 favoriteCount = state.favoriteCount,
                                 recentCount = state.recentCount,
@@ -671,6 +689,7 @@ fun ToMusicApp(
                                 onPlayCollection = viewModel::playCollection,
                                 onSearchChange = viewModel::setSearchQuery,
                                 onSortChange = viewModel::setSortMode,
+                                onOpenSettings = viewModel::openSettingsModal,
                                 onToggleFavorite = viewModel::toggleFavorite,
                                 onSelectTrack = { viewModel.loadAndPlayTrack(it, true) },
                                 onEnterSelectionWithTrack = viewModel::enterSelectionWithTrack,
@@ -750,7 +769,8 @@ fun ToMusicApp(
                                 selectedAlbum = state.selectedAlbum,
                                 selectedArtist = state.selectedArtist,
                                 searchQuery = state.searchQuery,
-                                isSearchOpen = isSearchOpen,
+                                isSearchOpen = isControlsExpanded,
+                                isControlsExpanded = isControlsExpanded,
                                 sortMode = state.sortMode,
                                 favoriteCount = state.favoriteCount,
                                 recentCount = state.recentCount,
@@ -760,13 +780,14 @@ fun ToMusicApp(
                                 isImporting = state.isImporting,
                                 hasAudioPermission = state.hasAudioPermission,
                                 showDesktopJumpButton = false,
-                                listBottomPadding = if (showMiniPlayer) 108.dp else 28.dp,
+                                listBottomPadding = if (showMiniPlayer) 144.dp else 32.dp,
                                 onLibraryTabChange = viewModel::setLibraryTab,
                                 onSelectAlbum = viewModel::selectAlbum,
                                 onSelectArtist = viewModel::selectArtist,
                                 onPlayCollection = viewModel::playCollection,
                                 onSearchChange = viewModel::setSearchQuery,
                                 onSortChange = viewModel::setSortMode,
+                                onOpenSettings = viewModel::openSettingsModal,
                                 onToggleFavorite = viewModel::toggleFavorite,
                                 onSelectTrack = { viewModel.loadAndPlayTrack(it, true) },
                                 onEnterSelectionWithTrack = viewModel::enterSelectionWithTrack,
@@ -789,12 +810,59 @@ fun ToMusicApp(
                                     .then(if (state.isSelectionMode) Modifier.navigationBarsPadding() else Modifier)
                             )
 
+                            // Floating Now Playing Jump Pill at Bottom-Right (English/LTR) or Bottom-Left (Persian/RTL)
                             val active = state.activeTrack
                             if (active != null && !state.isSelectionMode) {
+                                val jumpInteraction = remember { MutableInteractionSource() }
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    modifier = Modifier
+                                        .align(Alignment.BottomEnd)
+                                        .navigationBarsPadding()
+                                        .padding(
+                                            bottom = if (showMiniPlayer) 88.dp else 18.dp,
+                                            start = 16.dp,
+                                            end = 16.dp
+                                        )
+                                        .graphicsLayer {
+                                            val p = expandProgress.value.coerceIn(0f, 1f)
+                                            alpha = (1f - p * 4.2f).coerceIn(0f, 1f)
+                                            translationY = p * 12.dp.toPx()
+                                        }
+                                        .heightIn(min = 40.dp)
+                                        .springPressScale(jumpInteraction, 0.94f)
+                                        .liquidGlass(shape = CircleShape, elevated = true)
+                                        .clickable(
+                                            interactionSource = jumpInteraction,
+                                            indication = ripple(),
+                                            onClick = {
+                                                haptics.tap()
+                                                viewModel.jumpToActive()
+                                            }
+                                        )
+                                        .padding(horizontal = 13.dp, vertical = 8.dp)
+                                        .testTag("mobile_jump_to_active_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.MyLocation,
+                                        contentDescription = s.jumpToActiveDesc,
+                                        tint = colors.textStrong,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                    Text(
+                                        text = s.activeTrackPill,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = colors.textStrong
+                                    )
+                                }
+
                                 MobileMiniPlayer(
                                     activeTrack = active,
                                     isPlaying = state.isPlaying,
                                     progressFlow = viewModel.playbackProgressFlow,
+                                    neutralBackground = state.neutralBackground,
                                     onTogglePlay = viewModel::togglePlay,
                                     onNext = { viewModel.handlePlayNext(false) },
                                     onExpand = { viewModel.setMobileSheetOpen(true) },

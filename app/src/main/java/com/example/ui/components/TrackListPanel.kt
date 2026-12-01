@@ -3,9 +3,12 @@ package com.example.ui.components
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -62,6 +65,7 @@ import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.SwapVert
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.material3.Button
@@ -132,6 +136,7 @@ fun TrackListPanel(
     selectedArtist: String?,
     searchQuery: String,
     isSearchOpen: Boolean,
+    isControlsExpanded: Boolean = true,
     sortMode: SortMode,
     favoriteCount: Int,
     recentCount: Int,
@@ -148,6 +153,7 @@ fun TrackListPanel(
     onPlayCollection: (List<TrackEntity>) -> Unit,
     onSearchChange: (String) -> Unit,
     onSortChange: (SortMode) -> Unit,
+    onOpenSettings: () -> Unit = {},
     onToggleFavorite: (String) -> Unit,
     onSelectTrack: (TrackEntity) -> Unit,
     onEnterSelectionWithTrack: (String) -> Unit,
@@ -253,126 +259,184 @@ fun TrackListPanel(
         modifier.fillMaxSize()
     }
 
+    val reduceMotion = LocalReduceMotion.current
+
     Box(modifier = panelModifier) {
         Column(modifier = Modifier.fillMaxSize()) {
-            // Native Library Controls Header (edge-to-edge)
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+            // Collapsible Liquid Glass Library Controls Drawer (Search, Settings, Filter Chips, Track Count & Sort)
+            AnimatedVisibility(
+                visible = isControlsExpanded,
+                enter = expandVertically(
+                    animationSpec = if (reduceMotion) tween(160) else spring(
+                        dampingRatio = 0.86f,
+                        stiffness = 390f
+                    )
+                ) + fadeIn(tween(170)),
+                exit = shrinkVertically(
+                    animationSpec = if (reduceMotion) tween(130) else spring(
+                        dampingRatio = 0.90f,
+                        stiffness = 420f
+                    )
+                ) + fadeOut(tween(120))
             ) {
-                // 5 Liquid Glass Filter Chips
-                Row(
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        .padding(start = 14.dp, end = 14.dp, top = 4.dp, bottom = 10.dp)
+                        .liquidGlass(shape = RoundedCornerShape(22.dp), elevated = true)
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    val tabs = listOf(
-                        Triple(LibraryTab.ALL, Icons.Rounded.MusicNote, totalTrackCount),
-                        Triple(LibraryTab.FAVORITES, Icons.Rounded.Favorite, favoriteCount),
-                        Triple(LibraryTab.ALBUMS, Icons.Rounded.Album, null),
-                        Triple(LibraryTab.ARTISTS, Icons.Rounded.Mic, null),
-                        Triple(LibraryTab.RECENT, Icons.Rounded.History, if (recentCount > 0) recentCount else null)
-                    )
-                    tabs.forEach { (tab, icon, count) ->
-                        val active = libraryTab == tab
-                        val tabInteraction = remember { MutableInteractionSource() }
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            modifier = Modifier
-                                .heightIn(min = 38.dp)
-                                .springPressScale(tabInteraction, 0.94f)
-                                .liquidGlass(shape = CircleShape, elevated = true, selected = active)
-                                .clickable(
-                                    interactionSource = tabInteraction,
-                                    indication = ripple(),
-                                    onClick = {
-                                        haptics.tap()
-                                        onLibraryTabChange(tab)
-                                    }
-                                )
-                                .padding(horizontal = 14.dp)
-                                .testTag("library_tab_${tab.name.lowercase()}")
-                        ) {
-                            Icon(
-                                imageVector = icon,
-                                contentDescription = null,
-                                tint = if (active) colors.textStrong else colors.textMuted,
-                                modifier = Modifier.size(15.dp)
-                            )
-                            Text(
-                                text = tab.label(s.isFa),
-                                fontSize = 12.sp,
-                                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
-                                color = if (active) colors.textStrong else colors.textMuted,
-                                maxLines = 1
-                            )
-                            if (count != null) {
-                                Text(
-                                    text = "$count",
-                                    fontFamily = JetBrainsMonoFontFamily,
-                                    fontSize = 11.sp,
-                                    color = if (active) colors.textStrong else colors.textSubtle
-                                )
-                            }
-                        }
-                    }
-                }
-
-                // Sub-row: Track count + Locate Active + Sort pill
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = s.tracksCount(totalTrackCount),
-                        fontFamily = JetBrainsMonoFontFamily,
-                        fontSize = 12.sp,
-                        color = colors.textMuted
-                    )
-
+                    // Compact Search Bar + Settings Button inside expandable drawer
                     Row(
+                        modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        if (activeTrackId != null && !isSelectionMode && !showDesktopJumpButton) {
-                            val jumpInteraction = remember { MutableInteractionSource() }
+                        OutlinedTextField(
+                            value = searchQuery,
+                            onValueChange = onSearchChange,
+                            placeholder = {
+                                Text(
+                                    text = searchPlaceholder,
+                                    fontSize = 12.sp,
+                                    color = colors.textSubtle,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Rounded.Search,
+                                    contentDescription = null,
+                                    tint = colors.textMuted,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            },
+                            trailingIcon = {
+                                if (searchQuery.isNotEmpty()) {
+                                    IconButton(
+                                        onClick = { onSearchChange("") },
+                                        modifier = Modifier.size(36.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Close,
+                                            contentDescription = s.clearSearchDesc,
+                                            tint = colors.textMuted,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                }
+                            },
+                            singleLine = true,
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = colors.accentIndigo.copy(alpha = 0.65f),
+                                unfocusedBorderColor = colors.glassBorder,
+                                focusedContainerColor = colors.glassInput,
+                                unfocusedContainerColor = colors.glassInput,
+                                focusedTextColor = colors.textPrimary,
+                                unfocusedTextColor = colors.textPrimary
+                            ),
+                            shape = RoundedCornerShape(16.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("library_search_input")
+                        )
+
+                        val settingsInteraction = remember { MutableInteractionSource() }
+                        IconButton(
+                            onClick = {
+                                haptics.tap()
+                                onOpenSettings()
+                            },
+                            interactionSource = settingsInteraction,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .springPressScale(settingsInteraction, 0.90f)
+                                .liquidGlass(shape = CircleShape, elevated = true)
+                                .testTag("header_settings_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Settings,
+                                contentDescription = s.settingsDesc,
+                                tint = colors.textStrong,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+
+                    // 5 Liquid Glass Filter Chips
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        val tabs = listOf(
+                            Triple(LibraryTab.ALL, Icons.Rounded.MusicNote, totalTrackCount),
+                            Triple(LibraryTab.FAVORITES, Icons.Rounded.Favorite, favoriteCount),
+                            Triple(LibraryTab.ALBUMS, Icons.Rounded.Album, null),
+                            Triple(LibraryTab.ARTISTS, Icons.Rounded.Mic, null),
+                            Triple(LibraryTab.RECENT, Icons.Rounded.History, if (recentCount > 0) recentCount else null)
+                        )
+                        tabs.forEach { (tab, icon, count) ->
+                            val active = libraryTab == tab
+                            val tabInteraction = remember { MutableInteractionSource() }
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 modifier = Modifier
-                                    .heightIn(min = 34.dp)
-                                    .springPressScale(jumpInteraction, 0.94f)
-                                    .liquidGlass(shape = CircleShape, elevated = true)
+                                    .heightIn(min = 38.dp)
+                                    .springPressScale(tabInteraction, 0.94f)
+                                    .liquidGlass(shape = CircleShape, elevated = true, selected = active)
                                     .clickable(
-                                        interactionSource = jumpInteraction,
+                                        interactionSource = tabInteraction,
                                         indication = ripple(),
                                         onClick = {
                                             haptics.tap()
-                                            onJumpToActive()
+                                            onLibraryTabChange(tab)
                                         }
                                     )
-                                    .padding(horizontal = 11.dp)
-                                    .testTag("mobile_jump_to_active_button")
+                                    .padding(horizontal = 14.dp)
+                                    .testTag("library_tab_${tab.name.lowercase()}")
                             ) {
                                 Icon(
-                                    imageVector = Icons.Rounded.MyLocation,
-                                    contentDescription = s.jumpToActiveDesc,
-                                    tint = colors.textStrong,
-                                    modifier = Modifier.size(14.dp)
+                                    imageVector = icon,
+                                    contentDescription = null,
+                                    tint = if (active) colors.textStrong else colors.textMuted,
+                                    modifier = Modifier.size(15.dp)
                                 )
                                 Text(
-                                    text = s.activeTrackPill,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    color = colors.textStrong
+                                    text = tab.label(s.isFa),
+                                    fontSize = 12.sp,
+                                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                                    color = if (active) colors.textStrong else colors.textMuted,
+                                    maxLines = 1
                                 )
+                                if (count != null) {
+                                    Text(
+                                        text = "$count",
+                                        fontFamily = JetBrainsMonoFontFamily,
+                                        fontSize = 11.sp,
+                                        color = if (active) colors.textStrong else colors.textSubtle
+                                    )
+                                }
                             }
                         }
+                    }
+
+                    // Sub-row: Track count + Sort pill (Jump-to-Active lives at bottom corner)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = s.tracksCount(totalTrackCount),
+                            fontFamily = JetBrainsMonoFontFamily,
+                            fontSize = 12.sp,
+                            color = colors.textMuted
+                        )
 
                         if (!isOverviewMode && libraryTab != LibraryTab.RECENT && totalTrackCount > 0) {
                             Box {
@@ -392,7 +456,7 @@ fun TrackListPanel(
                                                 showSortMenu = true
                                             }
                                         )
-                                        .padding(horizontal = 11.dp)
+                                        .padding(horizontal = 12.dp)
                                         .testTag("sort_menu_button")
                                 ) {
                                     Icon(
@@ -450,165 +514,124 @@ fun TrackListPanel(
                         }
                     }
                 }
+            }
 
-                // Collapsible Search input (shown when toggled or active query)
-                AnimatedVisibility(visible = isSearchOpen || searchQuery.isNotEmpty()) {
-                    OutlinedTextField(
-                        value = searchQuery,
-                        onValueChange = onSearchChange,
-                        placeholder = {
-                            Text(
-                                text = searchPlaceholder,
-                                fontSize = 12.sp,
-                                color = colors.textSubtle,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        },
-                        leadingIcon = {
-                            Icon(
-                                imageVector = Icons.Rounded.Search,
-                                contentDescription = null,
-                                tint = colors.textMuted,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        },
-                        trailingIcon = {
-                            if (searchQuery.isNotEmpty()) {
-                                IconButton(
-                                    onClick = { onSearchChange("") },
-                                    modifier = Modifier.size(36.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Close,
-                                        contentDescription = s.clearSearchDesc,
-                                        tint = colors.textMuted,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                }
-                            }
-                        },
-                        singleLine = true,
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = colors.accentIndigo.copy(alpha = 0.65f),
-                            unfocusedBorderColor = colors.glassBorder,
-                            focusedContainerColor = colors.glassInput,
-                            unfocusedContainerColor = colors.glassInput,
-                            focusedTextColor = colors.textPrimary,
-                            unfocusedTextColor = colors.textPrimary
-                        ),
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("library_search_input")
-                    )
-                }
-
-                // Device Audio Permission Prompt Card
-                AnimatedVisibility(visible = !hasAudioPermission && totalTrackCount > 0) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .liquidGlass(shape = RoundedCornerShape(18.dp), elevated = true)
-                            .padding(horizontal = 14.dp, vertical = 10.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = s.permissionTitle,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = colors.textStrong
-                            )
-                            Text(
-                                text = s.permissionDesc,
-                                fontSize = 11.sp,
-                                lineHeight = 16.sp,
-                                color = colors.textMuted,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Button(
-                            onClick = {
-                                haptics.tap()
-                                onRequestAudioPermission()
-                            },
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = colors.primaryBtnBg,
-                                contentColor = colors.primaryBtnFg
-                            ),
-                            shape = CircleShape,
-                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+            // Always-visible critical banners (Permission prompt & Multi-select bar)
+            val showPermissionBanner = !hasAudioPermission && totalTrackCount > 0
+            val showSelectionBanner = isSelectionMode && !isOverviewMode
+            if (showPermissionBanner || showSelectionBanner) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 6.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (showPermissionBanner) {
+                        Row(
                             modifier = Modifier
-                                .heightIn(min = 40.dp)
-                                .testTag("grant_audio_permission_banner_btn")
+                                .fillMaxWidth()
+                                .liquidGlass(shape = RoundedCornerShape(18.dp), elevated = true)
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text(s.grantPermissionBtn, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = s.permissionTitle,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = colors.textStrong
+                                )
+                                Text(
+                                    text = s.permissionDesc,
+                                    fontSize = 11.sp,
+                                    lineHeight = 16.sp,
+                                    color = colors.textMuted,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Button(
+                                onClick = {
+                                    haptics.tap()
+                                    onRequestAudioPermission()
+                                },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = colors.primaryBtnBg,
+                                    contentColor = colors.primaryBtnFg
+                                ),
+                                shape = CircleShape,
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                                modifier = Modifier
+                                    .heightIn(min = 40.dp)
+                                    .testTag("grant_audio_permission_banner_btn")
+                            ) {
+                                Text(s.grantPermissionBtn, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                            }
                         }
                     }
-                }
 
-                // Multi-selection header bar
-                AnimatedVisibility(visible = isSelectionMode && !isOverviewMode) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .liquidGlass(shape = RoundedCornerShape(16.dp), elevated = true, selected = true)
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = s.selectedCountLabel(selectedIds.size),
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = colors.textStrong
-                        )
+                    if (showSelectionBanner) {
                         Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .liquidGlass(shape = RoundedCornerShape(16.dp), elevated = true, selected = true)
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = if (allFilteredSelected) s.deselectAll else s.selectAll,
+                                text = s.selectedCountLabel(selectedIds.size),
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Medium,
-                                color = colors.textStrong,
-                                modifier = Modifier
-                                    .clickable {
-                                        haptics.tick()
-                                        if (allFilteredSelected) onClearSelection()
-                                        else onSelectAllFiltered()
-                                    }
-                                    .padding(vertical = 4.dp)
+                                color = colors.textStrong
                             )
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                modifier = Modifier
-                                    .liquidGlass(shape = CircleShape, elevated = true)
-                                    .clickable {
-                                        haptics.tap()
-                                        onExitSelectionMode()
-                                    }
-                                    .padding(horizontal = 10.dp, vertical = 5.dp)
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Close,
-                                    contentDescription = null,
-                                    tint = colors.textSecondary,
-                                    modifier = Modifier.size(14.dp)
+                                Text(
+                                    text = if (allFilteredSelected) s.deselectAll else s.selectAll,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = colors.textStrong,
+                                    modifier = Modifier
+                                        .clickable {
+                                            haptics.tick()
+                                            if (allFilteredSelected) onClearSelection()
+                                            else onSelectAllFiltered()
+                                        }
+                                        .padding(vertical = 4.dp)
                                 )
-                                Text(s.close, fontSize = 12.sp, color = colors.textSecondary)
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    modifier = Modifier
+                                        .liquidGlass(shape = CircleShape, elevated = true)
+                                        .clickable {
+                                            haptics.tap()
+                                            onExitSelectionMode()
+                                        }
+                                        .padding(horizontal = 10.dp, vertical = 5.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Close,
+                                        contentDescription = null,
+                                        tint = colors.textSecondary,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Text(s.close, fontSize = 12.sp, color = colors.textSecondary)
+                                }
                             }
                         }
                     }
                 }
             }
 
-            HorizontalDivider(color = colors.hairlineDivider)
+            if (isControlsExpanded || showPermissionBanner || showSelectionBanner) {
+                HorizontalDivider(color = colors.hairlineDivider)
+            }
 
             // Main Scrollable Body with smooth 120Hz tab transitions
             Box(modifier = Modifier.weight(1f)) {

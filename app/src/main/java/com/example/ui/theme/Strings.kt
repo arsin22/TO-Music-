@@ -179,7 +179,9 @@ data class AppStrings(
     val confirmSetTimer: String,
     val fastScrubSpeedTitle: String,
     val fastScrubSpeedDesc: String,
-    val holdSpeedHint: String
+    val holdSpeedHint: String,
+    val ringtoneShort: String,
+    val libraryControlsDesc: String
 )
 
 val FaStrings = AppStrings(
@@ -357,7 +359,9 @@ val FaStrings = AppStrings(
     confirmSetTimer = "شروع تایمر",
     fastScrubSpeedTitle = "سرعت جلو و عقب (نگه‌داشتن دکمه)",
     fastScrubSpeedDesc = "با نگه‌داشتن دست روی دکمه بعدی یا قبلی، آهنگ با این سرعت جلو یا عقب می‌رود",
-    holdSpeedHint = "پخش با سرعت"
+    holdSpeedHint = "پخش با سرعت",
+    ringtoneShort = "زنگ گوشی",
+    libraryControlsDesc = "جستجو، فیلترها و تنظیمات"
 )
 
 val EnStrings = AppStrings(
@@ -535,7 +539,9 @@ val EnStrings = AppStrings(
     confirmSetTimer = "Start Timer",
     fastScrubSpeedTitle = "Hold Seek Speed (Next / Prev)",
     fastScrubSpeedDesc = "Hold Next to fast-forward or Prev to rewind like a car stereo",
-    holdSpeedHint = "Scrubbing at"
+    holdSpeedHint = "Scrubbing at",
+    ringtoneShort = "Ringtone",
+    libraryControlsDesc = "Search, filters & settings"
 )
 
 val LocalStrings = staticCompositionLocalOf { EnStrings }

@@ -16,10 +16,12 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.unit.dp
 import com.example.audio.AudioSpectrumHolder
 import com.example.ui.theme.LocalAppColors
 import kotlinx.coroutines.delay
+import kotlin.math.abs
 import kotlin.math.exp
 import kotlin.math.sin
 
@@ -28,14 +30,15 @@ private const val BAR_COUNT = AudioSpectrumHolder.BAR_COUNT
 @Composable
 fun LiveVisualizer(
     isPlaying: Boolean,
-    accentHue: Int,
+    @Suppress("UNUSED_PARAMETER") accentHue: Int,
     playbackRate: Float = 1f,
+    accentColor: Color? = null,
     modifier: Modifier = Modifier
 ) {
     // Frame tick forces Canvas redraw at display refresh rate (120Hz) without recomposing parents
     var frameTick by remember { mutableLongStateOf(0L) }
     val rawSpectrum = remember { FloatArray(BAR_COUNT) }
-    val displayBars = remember { FloatArray(BAR_COUNT) { 0.10f } }
+    val displayBars = remember { FloatArray(BAR_COUNT) { 0.12f } }
 
     LaunchedEffect(isPlaying, playbackRate) {
         var lastNanos = 0L
@@ -52,17 +55,19 @@ fun LiveVisualizer(
 
                 var anyMoving = false
                 for (i in 0 until BAR_COUNT) {
+                    val centerDist = abs(i - (BAR_COUNT - 1) / 2f) / ((BAR_COUNT - 1) / 2f).coerceAtLeast(1f)
+                    val envelope = 1f - centerDist * 0.45f
                     val target = when {
-                        hasSignal -> (0.10f + rawSpectrum[i] * 0.88f).coerceIn(0.10f, 0.98f)
+                        hasSignal -> (0.12f + rawSpectrum[i] * 0.86f * (0.72f + 0.28f * envelope)).coerceIn(0.12f, 0.98f)
                         isPlaying -> {
-                            0.10f + 0.03f * (0.5f + 0.5f * sin(frameNanos / 2.2e8f + i * 0.45f))
+                            (0.14f + 0.10f * envelope * (0.5f + 0.5f * sin(frameNanos / 2.0e8f + i * 0.48f))).coerceIn(0.12f, 0.34f)
                         }
-                        else -> (0.09f + 0.025f * sin(i * 0.55f)).coerceIn(0.07f, 0.14f)
+                        else -> (0.11f + 0.09f * envelope + 0.025f * sin(i * 0.6f)).coerceIn(0.10f, 0.24f)
                     }
                     val current = displayBars[i]
                     val factor = if (target > current) attackRate else releaseRate
                     val next = current + (target - current) * factor
-                    if (kotlin.math.abs(next - current) > 0.0015f) anyMoving = true
+                    if (abs(next - current) > 0.0015f) anyMoving = true
                     displayBars[i] = next
                 }
 
@@ -70,50 +75,55 @@ fun LiveVisualizer(
                     frameTick = frameNanos
                 }
             }
-            if (!isPlaying && displayBars.all { it <= 0.15f }) {
+            if (!isPlaying && displayBars.all { it <= 0.26f }) {
                 break
             }
         }
     }
 
     val colors = LocalAppColors.current
-    val bottomColor = remember(colors.isDark, isPlaying) {
+    val baseMutedColor = remember(colors.isDark, isPlaying) {
         if (colors.isDark) {
-            Color.White.copy(alpha = if (isPlaying) 0.34f else 0.14f)
+            Color.White.copy(alpha = if (isPlaying) 0.28f else 0.18f)
         } else {
-            Color(0xFF16161B).copy(alpha = if (isPlaying) 0.28f else 0.12f)
+            Color(0xFF16161B).copy(alpha = if (isPlaying) 0.22f else 0.14f)
         }
     }
-    val topColor = remember(colors.isDark, isPlaying) {
+    val peakMonochrome = remember(colors.isDark, isPlaying) {
         if (colors.isDark) {
-            Color.White.copy(alpha = if (isPlaying) 0.92f else 0.32f)
+            Color.White.copy(alpha = if (isPlaying) 0.88f else 0.42f)
         } else {
-            Color(0xFF16161B).copy(alpha = if (isPlaying) 0.88f else 0.28f)
+            Color(0xFF16161B).copy(alpha = if (isPlaying) 0.82f else 0.34f)
         }
     }
-    val brush = remember(topColor, bottomColor) {
-        Brush.verticalGradient(colors = listOf(topColor, bottomColor))
-    }
+    val targetPeakColor = accentColor ?: peakMonochrome
 
     Canvas(
         modifier = modifier
-            .width(268.dp)
-            .height(50.dp)
+            .width(260.dp)
+            .height(36.dp)
     ) {
         @Suppress("UNUSED_VARIABLE")
         val tick = frameTick
 
-        val barWidth = (size.width / BAR_COUNT) * 0.50f
         val step = size.width / BAR_COUNT
+        val barWidth = (step * 0.54f).coerceIn(2.5.dp.toPx(), 5.5.dp.toPx())
         val corner = CornerRadius(barWidth / 2f, barWidth / 2f)
+        val midIdx = (BAR_COUNT - 1) / 2f
 
         for (i in 0 until BAR_COUNT) {
-            val level = displayBars[i].coerceIn(0.07f, 0.98f)
-            val barHeight = size.height * level
+            val level = displayBars[i].coerceIn(0.11f, 0.98f)
+            val barHeight = (size.height * level).coerceAtLeast(barWidth)
             val x = i * step + (step - barWidth) / 2f
-            val y = size.height - barHeight
+            val y = (size.height - barHeight) / 2f
+            val centerAffinity = (1f - (abs(i - midIdx) / midIdx.coerceAtLeast(1f))).coerceIn(0f, 1f)
+            val energyMix = ((level - 0.16f) / 0.50f).coerceIn(0f, 1f)
+            val accentWeight = (energyMix * 0.72f + centerAffinity * 0.28f * if (isPlaying) 1f else 0.45f)
+                .coerceIn(0f, 1f)
+            val barColor = lerp(baseMutedColor, targetPeakColor, accentWeight)
+
             drawRoundRect(
-                brush = brush,
+                color = barColor,
                 topLeft = Offset(x, y),
                 size = Size(barWidth, barHeight),
                 cornerRadius = corner

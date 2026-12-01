@@ -34,7 +34,7 @@ import java.util.concurrent.ConcurrentHashMap
 enum class ArtworkSize(val dp: Dp, val corner: Dp, val iconDp: Dp) {
     SM(46.dp, 12.dp, 22.dp),
     MD(56.dp, 16.dp, 26.dp),
-    LG(256.dp, 26.dp, 90.dp)
+    LG(264.dp, 28.dp, 92.dp)
 }
 
 object FailedCoverRegistry {
