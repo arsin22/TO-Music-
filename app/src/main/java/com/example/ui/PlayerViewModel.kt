@@ -94,6 +94,8 @@ data class PlayerUiState(
     val eqPreset: EqPreset = EqPreset.FLAT,
     val eqGainsDb: List<Int> = listOf(0, 0, 0, 0, 0),
     val playbackRate: Float = 1f,
+    val fastScrubSpeed: Float = 2.0f,
+    val holdScrubDirection: Int = 0,
     val showLyricsModal: Boolean = false,
     val showRingtoneModal: Boolean = false,
     val showEqModal: Boolean = false,
@@ -117,12 +119,15 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     private var noticeJob: Job? = null
     private var sleepJob: Job? = null
     private var positionPollingJob: Job? = null
+    private var holdScrubJob: Job? = null
     private var mediaObserverJob: Job? = null
     private var deferredSyncJob: Job? = null
     @Volatile
     private var lastMediaSyncElapsedMs: Long = 0L
     @Volatile
     private var seekPollingHoldUntilMs: Long = 0L
+    private var holdWasPlaying: Boolean = false
+    private var holdOriginalRate: Float = 1f
 
     private val _isInitialLoading = MutableStateFlow(true)
     private val _isImporting = MutableStateFlow(false)
@@ -199,6 +204,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         val eqPreset: EqPreset,
         val eqGains: List<Int>,
         val playbackRate: Float,
+        val fastScrubSpeed: Float,
+        val holdScrubDirection: Int,
         val modalTrackId: String?,
         val showLyrics: Boolean,
         val showRingtone: Boolean,
@@ -210,6 +217,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     private val _eqPreset = MutableStateFlow(EqPreset.FLAT)
     private val _eqGains = MutableStateFlow(listOf(0, 0, 0, 0, 0))
     private val _playbackRate = MutableStateFlow(1f)
+    private val _fastScrubSpeed = MutableStateFlow(2.0f)
+    private val _holdScrubDirection = MutableStateFlow(0)
     private val _volume = MutableStateFlow(0.85f)
 
     private val playbackControlFlow = combine(
@@ -259,8 +268,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         combine(_appLanguage, _jumpSignal, _isMobileSheetOpen, _statusNotice, connectivityObserver.isOnline) { a, b, c, d, e ->
             listOf(a, b, c, d, e)
         },
-        combine(_eqPreset, _eqGains, _playbackRate) { a, b, c ->
-            listOf(a, b, c)
+        combine(_eqPreset, _eqGains, _playbackRate, _fastScrubSpeed, _holdScrubDirection) { a, b, c, d, e ->
+            listOf(a, b, c, d, e)
         },
         combine(_modalTrackId, _showLyricsModal, _showRingtoneModal, _showEqModal, _showEditModal, _showSettingsModal) { arr ->
             arr
@@ -286,6 +295,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             eqPreset = p3[0] as EqPreset,
             eqGains = @Suppress("UNCHECKED_CAST") (p3[1] as List<Int>),
             playbackRate = p3[2] as Float,
+            fastScrubSpeed = p3[3] as Float,
+            holdScrubDirection = p3[4] as Int,
             modalTrackId = p4[0] as String?,
             showLyrics = p4[1] as Boolean,
             showRingtone = p4[2] as Boolean,
@@ -372,6 +383,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             eqPreset = meta.eqPreset,
             eqGainsDb = meta.eqGains,
             playbackRate = meta.playbackRate,
+            fastScrubSpeed = meta.fastScrubSpeed,
+            holdScrubDirection = meta.holdScrubDirection,
             showLyricsModal = meta.showLyrics,
             showRingtoneModal = meta.showRingtone,
             showEqModal = meta.showEq,
@@ -407,6 +420,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 _eqGains.value = eqPrefs.gainsDb
                 _playbackRate.value = eqPrefs.playbackRate
                 _volume.value = eqPrefs.volume
+                _fastScrubSpeed.value = eqPrefs.fastScrubSpeed
 
                 val appearance = preferences.appearanceSettingsFlow.first()
                 _themeMode.value = appearance.themeMode
@@ -934,11 +948,136 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun seekTo(seconds: Double) {
-        val clampedSec = seconds.coerceAtLeast(0.0)
+        val dur = _playbackProgress.value.durationSec
+        val clampedSec = if (dur > 0.0) seconds.coerceIn(0.0, dur) else seconds.coerceAtLeast(0.0)
         val clampedMs = (clampedSec * 1000.0).toLong()
-        seekPollingHoldUntilMs = SystemClock.elapsedRealtime() + 450L
+        seekPollingHoldUntilMs = SystemClock.elapsedRealtime() + 650L
         _playbackProgress.value = _playbackProgress.value.copy(currentTimeSec = clampedSec)
         mediaController?.seekTo(clampedMs)
+    }
+
+    fun setFastScrubSpeed(speed: Float) {
+        val normalized = if (kotlin.math.abs(speed - 1.5f) < 0.1f) 1.5f else 2.0f
+        if (_fastScrubSpeed.value == normalized) return
+        _fastScrubSpeed.value = normalized
+        if (_holdScrubDirection.value == 1) {
+            mediaController?.setPlaybackSpeed(normalized)
+        }
+        viewModelScope.launch {
+            preferences.saveFastScrubSpeed(normalized)
+        }
+    }
+
+    fun startHoldFastForward() {
+        val active = uiState.value.activeTrack ?: return
+        val controller = mediaController
+        if (controller == null || !controller.isConnected) {
+            loadAndPlayTrack(active, false)
+            return
+        }
+        if (_holdScrubDirection.value == 0) {
+            holdWasPlaying = _isPlaying.value || controller.isPlaying || controller.playWhenReady
+            holdOriginalRate = _playbackRate.value
+        }
+        holdScrubJob?.cancel()
+        _holdScrubDirection.value = 1
+        controller.setPlaybackSpeed(_fastScrubSpeed.value)
+        if (!controller.isPlaying) {
+            controller.play()
+        }
+        _isPlaying.value = true
+        startPositionPolling()
+
+        holdScrubJob = viewModelScope.launch {
+            while (isActive && _holdScrubDirection.value == 1) {
+                val c = mediaController
+                if (c != null && c.isConnected) {
+                    val posSec = (c.currentPosition / 1000.0).coerceAtLeast(0.0)
+                    val durMs = c.duration
+                    val durSec = if (durMs > 0 && durMs != androidx.media3.common.C.TIME_UNSET) {
+                        durMs / 1000.0
+                    } else {
+                        _playbackProgress.value.durationSec
+                    }
+                    _playbackProgress.value = PlaybackProgress(posSec, durSec)
+                }
+                delay(70L)
+            }
+        }
+    }
+
+    fun startHoldRewind() {
+        val active = uiState.value.activeTrack ?: return
+        val controller = mediaController
+        if (controller == null || !controller.isConnected) {
+            loadAndPlayTrack(active, false)
+            return
+        }
+        if (_holdScrubDirection.value == 0) {
+            holdWasPlaying = _isPlaying.value || controller.isPlaying || controller.playWhenReady
+            holdOriginalRate = _playbackRate.value
+        }
+        holdScrubJob?.cancel()
+        _holdScrubDirection.value = -1
+        controller.setPlaybackSpeed(1.0f)
+        if (!controller.isPlaying) {
+            controller.play()
+        }
+        _isPlaying.value = true
+        stopPositionPolling()
+
+        holdScrubJob = viewModelScope.launch {
+            var virtualPosMs = controller.currentPosition.coerceAtLeast(0L).toDouble()
+            val durMs = controller.duration
+            val durSec = if (durMs > 0 && durMs != androidx.media3.common.C.TIME_UNSET) {
+                durMs / 1000.0
+            } else {
+                _playbackProgress.value.durationSec
+            }
+            val tickMs = 120L
+            while (isActive && _holdScrubDirection.value == -1) {
+                val scrubSpeed = _fastScrubSpeed.value.toDouble()
+                val netStepMs = tickMs * scrubSpeed
+                virtualPosMs = (virtualPosMs - netStepMs).coerceAtLeast(0.0)
+                seekPollingHoldUntilMs = SystemClock.elapsedRealtime() + 450L
+                _playbackProgress.value = PlaybackProgress(virtualPosMs / 1000.0, durSec)
+
+                val targetSeekMs = (virtualPosMs - tickMs * 0.5).toLong().coerceAtLeast(0L)
+                controller.seekTo(targetSeekMs)
+
+                if (virtualPosMs <= 0.0) {
+                    delay(tickMs)
+                    break
+                }
+                delay(tickMs)
+            }
+        }
+    }
+
+    fun stopHoldScrub() {
+        val prevDir = _holdScrubDirection.value
+        if (prevDir == 0 && holdScrubJob == null) return
+        holdScrubJob?.cancel()
+        holdScrubJob = null
+        _holdScrubDirection.value = 0
+
+        val controller = mediaController
+        if (controller != null && controller.isConnected) {
+            if (prevDir == -1) {
+                val targetMs = (_playbackProgress.value.currentTimeSec * 1000.0).toLong().coerceAtLeast(0L)
+                seekPollingHoldUntilMs = SystemClock.elapsedRealtime() + 500L
+                controller.seekTo(targetMs)
+            }
+            controller.setPlaybackSpeed(holdOriginalRate)
+            if (!holdWasPlaying) {
+                controller.pause()
+                _isPlaying.value = false
+                stopPositionPolling()
+            } else {
+                _isPlaying.value = true
+                startPositionPolling()
+            }
+        }
     }
 
     fun setVolume(vol: Float) {
@@ -1423,6 +1562,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         PlaybackService.onManualQueueUpdated = null
         PlaybackService.onServiceClosedPlayback = null
         stopPositionPolling()
+        holdScrubJob?.cancel()
         mediaObserverJob?.cancel()
         noticeJob?.cancel()
         sleepJob?.cancel()

@@ -22,7 +22,8 @@ data class EqSettingsState(
     val preset: EqPreset = EqPreset.FLAT,
     val gainsDb: List<Int> = listOf(0, 0, 0, 0, 0),
     val playbackRate: Float = 1f,
-    val volume: Float = 0.85f
+    val volume: Float = 0.85f,
+    val fastScrubSpeed: Float = 2.0f
 )
 
 data class AppearanceSettingsState(
@@ -40,6 +41,7 @@ class PlayerPreferences(private val context: Context) {
         val EQ_GAINS = stringPreferencesKey("eq_gains")
         val PLAYBACK_RATE = floatPreferencesKey("playback_rate")
         val VOLUME = floatPreferencesKey("volume")
+        val FAST_SCRUB_SPEED = floatPreferencesKey("fast_scrub_speed")
         val THEME_MODE = stringPreferencesKey("theme_mode")
         val APP_LANGUAGE = stringPreferencesKey("app_language")
         val TOUCH_FEEDBACK = booleanPreferencesKey("touch_feedback_enabled")
@@ -59,11 +61,14 @@ class PlayerPreferences(private val context: Context) {
             ?: preset.gainsDb
         val rate = prefs[Keys.PLAYBACK_RATE] ?: 1f
         val vol = prefs[Keys.VOLUME] ?: 0.85f
+        val rawScrubSpeed = prefs[Keys.FAST_SCRUB_SPEED] ?: 2.0f
+        val scrubSpeed = if (kotlin.math.abs(rawScrubSpeed - 1.5f) < 0.1f) 1.5f else 2.0f
         EqSettingsState(
             preset = preset,
             gainsDb = gains,
             playbackRate = rate.coerceIn(0.75f, 1.5f),
-            volume = vol.coerceIn(0f, 1f)
+            volume = vol.coerceIn(0f, 1f),
+            fastScrubSpeed = scrubSpeed
         )
     }
 
@@ -141,6 +146,13 @@ class PlayerPreferences(private val context: Context) {
     suspend fun saveVolume(volume: Float) {
         context.dataStore.edit { prefs ->
             prefs[Keys.VOLUME] = volume.coerceIn(0f, 1f)
+        }
+    }
+
+    suspend fun saveFastScrubSpeed(speed: Float) {
+        val normalized = if (kotlin.math.abs(speed - 1.5f) < 0.1f) 1.5f else 2.0f
+        context.dataStore.edit { prefs ->
+            prefs[Keys.FAST_SCRUB_SPEED] = normalized
         }
     }
 }

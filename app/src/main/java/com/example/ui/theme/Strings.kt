@@ -171,7 +171,15 @@ data class AppStrings(
     val ringtoneShareReadyMsg: (String) -> String,
     val otherArtistsSuffix: (Int) -> String,
     val lyricsNotFoundOnline: String,
-    val lyricsOnlineError: String
+    val lyricsOnlineError: String,
+    val sleepCustomOption: String,
+    val customSleepTitle: String,
+    val customSleepHint: String,
+    val minutesUnit: String,
+    val confirmSetTimer: String,
+    val fastScrubSpeedTitle: String,
+    val fastScrubSpeedDesc: String,
+    val holdSpeedHint: String
 )
 
 val FaStrings = AppStrings(
@@ -341,7 +349,15 @@ val FaStrings = AppStrings(
     ringtoneShareReadyMsg = { "فایل «$it» برای اشتراک‌گذاری آماده شد." },
     otherArtistsSuffix = { " و ${it} هنرمند دیگر" },
     lyricsNotFoundOnline = "متن این آهنگ در سرویس آنلاین پیدا نشد. نام آهنگ یا خواننده را دقیق‌تر جستجو کنید یا متن را دستی وارد نمایید.",
-    lyricsOnlineError = "خطا در اتصال به سرویس آنلاین متن آهنگ."
+    lyricsOnlineError = "خطا در اتصال به سرویس آنلاین متن آهنگ.",
+    sleepCustomOption = "زمان دلخواه…",
+    customSleepTitle = "تایمر خواب سفارشی",
+    customSleepHint = "مدت زمان دلخواه را بر حسب دقیقه انتخاب یا وارد کنید (۱ تا ۲۴۰ دقیقه).",
+    minutesUnit = "دقیقه",
+    confirmSetTimer = "شروع تایمر",
+    fastScrubSpeedTitle = "سرعت جلو و عقب (نگه‌داشتن دکمه)",
+    fastScrubSpeedDesc = "با نگه‌داشتن دست روی دکمه بعدی یا قبلی، آهنگ با این سرعت جلو یا عقب می‌رود",
+    holdSpeedHint = "پخش با سرعت"
 )
 
 val EnStrings = AppStrings(
@@ -511,7 +527,15 @@ val EnStrings = AppStrings(
     ringtoneShareReadyMsg = { "\"$it\" is ready to share." },
     otherArtistsSuffix = { " & $it more" },
     lyricsNotFoundOnline = "No lyrics found online for this track. Try refining the title/artist or paste lyrics manually.",
-    lyricsOnlineError = "Failed to connect to the online lyrics service."
+    lyricsOnlineError = "Failed to connect to the online lyrics service.",
+    sleepCustomOption = "Custom…",
+    customSleepTitle = "Custom Sleep Timer",
+    customSleepHint = "Pick or enter any duration in minutes (1–240 min).",
+    minutesUnit = "min",
+    confirmSetTimer = "Start Timer",
+    fastScrubSpeedTitle = "Hold Seek Speed (Next / Prev)",
+    fastScrubSpeedDesc = "Hold Next to fast-forward or Prev to rewind like a car stereo",
+    holdSpeedHint = "Scrubbing at"
 )
 
 val LocalStrings = staticCompositionLocalOf { EnStrings }

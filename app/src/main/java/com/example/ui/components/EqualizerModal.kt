@@ -70,9 +70,11 @@ fun EqualizerModal(
     gainsDb: List<Int>,
     preset: EqPreset,
     playbackRate: Float,
+    fastScrubSpeed: Float,
     onSelectPreset: (EqPreset) -> Unit,
     onChangeBand: (index: Int, db: Int) -> Unit,
     onChangePlaybackRate: (Float) -> Unit,
+    onChangeFastScrubSpeed: (Float) -> Unit,
     onClose: () -> Unit
 ) {
     val colors = LocalAppColors.current
@@ -352,6 +354,78 @@ fun EqualizerModal(
                                         fontFamily = JetBrainsMonoFontFamily,
                                         fontSize = 11.sp,
                                         fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                        color = if (selected) colors.textStrong else colors.textSecondary
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.size(4.dp))
+                    HorizontalDivider(color = colors.hairlineDivider)
+                    Spacer(modifier = Modifier.size(4.dp))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = s.fastScrubSpeedTitle,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = colors.textMuted
+                            )
+                            Text(
+                                text = s.fastScrubSpeedDesc,
+                                fontSize = 10.sp,
+                                color = colors.textSubtle
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(10.dp))
+                        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                            Text(
+                                text = if (kotlin.math.abs(fastScrubSpeed - 1.5f) < 0.1f) "1.5x" else "2x",
+                                fontFamily = JetBrainsMonoFontFamily,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = colors.textStrong
+                            )
+                        }
+                    }
+
+                    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            listOf(1.5f, 2.0f).forEach { speed ->
+                                val selected = kotlin.math.abs(fastScrubSpeed - speed) < 0.1f
+                                val interactionSource = remember { MutableInteractionSource() }
+                                val shape = RoundedCornerShape(14.dp)
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 44.dp)
+                                        .springPressScale(interactionSource, 0.94f)
+                                        .liquidGlass(shape = shape, elevated = true, selected = selected)
+                                        .clickable(
+                                            interactionSource = interactionSource,
+                                            indication = ripple(),
+                                            onClick = {
+                                                haptics.tap()
+                                                onChangeFastScrubSpeed(speed)
+                                            }
+                                        )
+                                        .testTag("eq_fast_scrub_${speed}")
+                                ) {
+                                    Text(
+                                        text = if (speed == 2.0f) "2x" else "1.5x",
+                                        fontFamily = JetBrainsMonoFontFamily,
+                                        fontSize = 12.sp,
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                                         color = if (selected) colors.textStrong else colors.textSecondary
                                     )
                                 }

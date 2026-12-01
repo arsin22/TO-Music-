@@ -68,6 +68,7 @@ fun SettingsModal(
     touchFeedbackEnabled: Boolean,
     reduceMotion: Boolean,
     neutralBackground: Boolean,
+    fastScrubSpeed: Float,
     trackCount: Int,
     hasAudioPermission: Boolean,
     isScanningDevice: Boolean,
@@ -77,6 +78,7 @@ fun SettingsModal(
     onToggleTouchFeedback: (Boolean) -> Unit,
     onToggleReduceMotion: (Boolean) -> Unit,
     onToggleNeutralBackground: (Boolean) -> Unit,
+    onSelectFastScrubSpeed: (Float) -> Unit,
     onRescanDevice: () -> Unit,
     onRequestAudioPermission: () -> Unit,
     onImportManually: () -> Unit,
@@ -284,6 +286,67 @@ fun SettingsModal(
                         },
                         modifier = Modifier.testTag("settings_open_eq")
                     )
+                    HorizontalDivider(
+                        color = colors.hairlineDivider,
+                        modifier = Modifier.padding(horizontal = 18.dp)
+                    )
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 18.dp, vertical = 14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = s.fastScrubSpeedTitle,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = colors.textStrong
+                            )
+                            Text(
+                                text = s.fastScrubSpeedDesc,
+                                fontSize = 11.sp,
+                                color = colors.textSubtle,
+                                lineHeight = 16.sp
+                            )
+                        }
+                        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                listOf(1.5f, 2.0f).forEach { speed ->
+                                    val selected = kotlin.math.abs(fastScrubSpeed - speed) < 0.1f
+                                    val chipInteraction = remember { MutableInteractionSource() }
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .heightIn(min = 42.dp)
+                                            .springPressScale(chipInteraction, 0.94f)
+                                            .liquidGlass(shape = RoundedCornerShape(14.dp), elevated = true, selected = selected)
+                                            .clickable(
+                                                interactionSource = chipInteraction,
+                                                indication = ripple(),
+                                                onClick = {
+                                                    haptics.tap()
+                                                    onSelectFastScrubSpeed(speed)
+                                                }
+                                            )
+                                            .testTag("settings_fast_scrub_${speed}")
+                                    ) {
+                                        Text(
+                                            text = if (speed == 2.0f) "2x" else "1.5x",
+                                            fontFamily = JetBrainsMonoFontFamily,
+                                            fontSize = 13.sp,
+                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                            color = if (selected) colors.textStrong else colors.textSecondary
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
 
                 // 5. Device Music Library

@@ -31,7 +31,9 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.indication
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -56,16 +58,21 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.FastForward
+import androidx.compose.material.icons.rounded.FastRewind
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.RepeatOne
 import androidx.compose.material.icons.rounded.Shuffle
@@ -77,11 +84,14 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -120,12 +130,16 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -135,6 +149,7 @@ import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.util.lerp
+import androidx.compose.ui.window.Dialog
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.model.EqPreset
 import com.example.data.model.RepeatMode
@@ -168,12 +183,17 @@ fun PlayerStage(
     sleepMinutesLeft: Int?,
     eqPreset: EqPreset,
     playbackRate: Float,
+    fastScrubSpeed: Float = 2.0f,
+    holdScrubDirection: Int = 0,
     upNextTracks: List<TrackEntity>,
     manualQueueCount: Int,
     neutralBackground: Boolean = false,
     onTogglePlay: () -> Unit,
     onNext: () -> Unit,
     onPrev: () -> Unit,
+    onStartFastForward: () -> Unit = {},
+    onStartRewind: () -> Unit = {},
+    onStopHoldScrub: () -> Unit = {},
     onSeek: (Double) -> Unit,
     onVolumeChange: (Float) -> Unit,
     onToggleShuffle: () -> Unit,
@@ -248,7 +268,14 @@ fun PlayerStage(
 
     val scope = rememberCoroutineScope()
     var showSleepMenu by remember { mutableStateOf(false) }
+    var showCustomSleepDialog by remember { mutableStateOf(false) }
     val queueProgress = remember { Animatable(0f) }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            onStopHoldScrub()
+        }
+    }
 
     LaunchedEffect(upNextTracks.isEmpty()) {
         if (upNextTracks.isEmpty() && queueProgress.value > 0f) {
@@ -531,9 +558,44 @@ fun PlayerStage(
                                 }
                             )
                         }
+                        HorizontalDivider(color = colors.hairlineDivider)
+                        DropdownMenuItem(
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Rounded.Edit,
+                                    contentDescription = null,
+                                    tint = colors.textStrong,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            },
+                            text = {
+                                Text(
+                                    text = s.sleepCustomOption,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = colors.textStrong
+                                )
+                            },
+                            onClick = {
+                                haptics.tap()
+                                showSleepMenu = false
+                                showCustomSleepDialog = true
+                            }
+                        )
                     }
                 }
             }
+        }
+
+        if (showCustomSleepDialog) {
+            CustomSleepTimerDialog(
+                initialMinutes = sleepMinutesLeft ?: 25,
+                onConfirm = { customMin ->
+                    showCustomSleepDialog = false
+                    onSetSleepTimer(customMin)
+                },
+                onDismiss = { showCustomSleepDialog = false }
+            )
         }
 
         Spacer(modifier = Modifier.height(if (isFullScreen) 20.dp else 14.dp))
@@ -649,7 +711,38 @@ fun PlayerStage(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                // Primary Transport Row: chunky, plump, softly-rounded animated buttons
+                // Car-Stereo Hold-Scrub Live Floating Speed Pill
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = holdScrubDirection != 0,
+                    enter = fadeIn(tween(130)) + scaleIn(initialScale = 0.85f),
+                    exit = fadeOut(tween(120)) + scaleOut(targetScale = 0.85f)
+                ) {
+                    val speedText = if (kotlin.math.abs(fastScrubSpeed - 1.5f) < 0.1f) "1.5x" else "2.0x"
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier
+                            .liquidGlass(shape = CircleShape, elevated = true, selected = true)
+                            .padding(horizontal = 14.dp, vertical = 6.dp)
+                            .testTag("hold_scrub_speed_pill")
+                    ) {
+                        Icon(
+                            imageVector = if (holdScrubDirection < 0) Icons.Rounded.FastRewind else Icons.Rounded.FastForward,
+                            contentDescription = null,
+                            tint = colors.textStrong,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = if (holdScrubDirection < 0) "-$speedText" else "+$speedText",
+                            fontFamily = JetBrainsMonoFontFamily,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = colors.textStrong
+                        )
+                    }
+                }
+
+                // Primary Transport Row: chunky, plump, softly-rounded animated buttons with Hold-to-Scrub
                 var prevKickCount by remember { mutableIntStateOf(0) }
                 var nextKickCount by remember { mutableIntStateOf(0) }
 
@@ -659,22 +752,70 @@ fun PlayerStage(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     val prevInteraction = remember { MutableInteractionSource() }
+                    val prevRipple = ripple()
+                    val isRewinding = holdScrubDirection < 0
                     Box(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
                             .weight(1f)
                             .height(66.dp)
                             .springPressScale(prevInteraction, 0.91f)
-                            .liquidGlass(shape = RoundedCornerShape(33.dp), elevated = true)
-                            .clickable(
-                                interactionSource = prevInteraction,
-                                indication = ripple(),
-                                onClick = {
+                            .liquidGlass(shape = RoundedCornerShape(33.dp), elevated = true, selected = isRewinding)
+                            .indication(prevInteraction, prevRipple)
+                            .semantics {
+                                role = Role.Button
+                                onClick(label = s.prevTrackDesc) {
                                     prevKickCount++
-                                    haptics.tap()
                                     onPrev()
+                                    true
                                 }
-                            )
+                            }
+                            .pointerInput(Unit) {
+                                awaitEachGesture {
+                                    val down = awaitFirstDown(requireUnconsumed = false)
+                                    val press = PressInteraction.Press(down.position)
+                                    scope.launch { prevInteraction.emit(press) }
+                                    var holdStarted = false
+                                    var cancelled = false
+                                    val holdJob = scope.launch {
+                                        delay(260L)
+                                        holdStarted = true
+                                        haptics.tick()
+                                        onStartRewind()
+                                    }
+                                    try {
+                                        while (true) {
+                                            val event = awaitPointerEvent()
+                                            val change = event.changes.firstOrNull { it.id == down.id }
+                                            if (change == null || !change.pressed) {
+                                                change?.consume()
+                                                break
+                                            }
+                                            val dx = abs(change.position.x - down.position.x)
+                                            val dy = abs(change.position.y - down.position.y)
+                                            if (dx > size.width * 0.7f || dy > size.height * 0.95f) {
+                                                cancelled = true
+                                                break
+                                            }
+                                        }
+                                    } finally {
+                                        holdJob.cancel()
+                                        if (holdStarted) {
+                                            onStopHoldScrub()
+                                        } else if (!cancelled) {
+                                            prevKickCount++
+                                            haptics.tap()
+                                            onPrev()
+                                        }
+                                        scope.launch {
+                                            prevInteraction.emit(
+                                                if (cancelled) PressInteraction.Cancel(press)
+                                                else PressInteraction.Release(press)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                             .testTag("prev_track_button")
                     ) {
                         ChunkySkipPreviousIcon(
@@ -747,22 +888,70 @@ fun PlayerStage(
                     }
 
                     val nextInteraction = remember { MutableInteractionSource() }
+                    val nextRipple = ripple()
+                    val isFastForwarding = holdScrubDirection > 0
                     Box(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
                             .weight(1f)
                             .height(66.dp)
                             .springPressScale(nextInteraction, 0.91f)
-                            .liquidGlass(shape = RoundedCornerShape(33.dp), elevated = true)
-                            .clickable(
-                                interactionSource = nextInteraction,
-                                indication = ripple(),
-                                onClick = {
+                            .liquidGlass(shape = RoundedCornerShape(33.dp), elevated = true, selected = isFastForwarding)
+                            .indication(nextInteraction, nextRipple)
+                            .semantics {
+                                role = Role.Button
+                                onClick(label = s.nextTrackDesc) {
                                     nextKickCount++
-                                    haptics.tap()
                                     onNext()
+                                    true
                                 }
-                            )
+                            }
+                            .pointerInput(Unit) {
+                                awaitEachGesture {
+                                    val down = awaitFirstDown(requireUnconsumed = false)
+                                    val press = PressInteraction.Press(down.position)
+                                    scope.launch { nextInteraction.emit(press) }
+                                    var holdStarted = false
+                                    var cancelled = false
+                                    val holdJob = scope.launch {
+                                        delay(260L)
+                                        holdStarted = true
+                                        haptics.tick()
+                                        onStartFastForward()
+                                    }
+                                    try {
+                                        while (true) {
+                                            val event = awaitPointerEvent()
+                                            val change = event.changes.firstOrNull { it.id == down.id }
+                                            if (change == null || !change.pressed) {
+                                                change?.consume()
+                                                break
+                                            }
+                                            val dx = abs(change.position.x - down.position.x)
+                                            val dy = abs(change.position.y - down.position.y)
+                                            if (dx > size.width * 0.7f || dy > size.height * 0.95f) {
+                                                cancelled = true
+                                                break
+                                            }
+                                        }
+                                    } finally {
+                                        holdJob.cancel()
+                                        if (holdStarted) {
+                                            onStopHoldScrub()
+                                        } else if (!cancelled) {
+                                            nextKickCount++
+                                            haptics.tap()
+                                            onNext()
+                                        }
+                                        scope.launch {
+                                            nextInteraction.emit(
+                                                if (cancelled) PressInteraction.Cancel(press)
+                                                else PressInteraction.Release(press)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                             .testTag("next_track_button")
                     ) {
                         ChunkySkipNextIcon(
@@ -1679,7 +1868,7 @@ private fun SeekBarSection(
     )
 
     val capsuleHeight by animateDpAsState(
-        targetValue = if (isDragging) 42.dp else 36.dp,
+        targetValue = if (isDragging) 44.dp else 38.dp,
         animationSpec = spring(dampingRatio = 0.72f, stiffness = 420f),
         label = "capsule_seek_height"
     )
@@ -1708,7 +1897,9 @@ private fun SeekBarSection(
                 .widthIn(max = 420.dp)
                 .height(48.dp)
         ) {
-            val trackWidthPx = with(LocalDensity.current) { maxWidth.toPx().coerceAtLeast(1f) }
+            val density = LocalDensity.current
+            val trackWidthPx = with(density) { maxWidth.toPx().coerceAtLeast(1f) }
+            val capsuleHeightPx = with(density) { capsuleHeight.toPx().coerceAtLeast(1f) }
             val capsuleShape = CircleShape
 
             Box(
@@ -1730,17 +1921,21 @@ private fun SeekBarSection(
                         }
                     }
                     .pointerInput(maxSec, showRemaining) {
-                        val rightHitZonePx = 74.dp.toPx()
-                        val trackStartPx = 62.dp.toPx()
+                        val rightToggleZonePx = 50.dp.toPx()
+                        fun xToFraction(x: Float, w: Float, h: Float): Float {
+                            val span = (w - h).coerceAtLeast(1f)
+                            return ((x - h * 0.5f) / span).coerceIn(0f, 1f)
+                        }
                         awaitEachGesture {
                             val down = awaitFirstDown(requireUnconsumed = false)
                             val downX = down.position.x
                             val downY = down.position.y
                             val w = size.width.toFloat().coerceAtLeast(1f)
-                            val trackEndPx = (w - 68.dp.toPx()).coerceAtLeast(trackStartPx + 1f)
-                            val inRightTimeZone = downX >= w - rightHitZonePx
+                            val h = size.height.toFloat().coerceAtLeast(1f)
+                            val currentFracNow = (if (isDragging) dragValueSec else currentTimeSec.toFloat()) / maxSec
+                            val inRightTimeToggle = downX >= w - rightToggleZonePx && currentFracNow < 0.80f
                             var didStartDrag = false
-                            var dragTarget = ((downX - trackStartPx) / (trackEndPx - trackStartPx)).coerceIn(0f, 1f) * maxSec
+                            var dragTarget = xToFraction(downX, w, h) * maxSec
 
                             while (true) {
                                 val event = awaitPointerEvent()
@@ -1752,7 +1947,7 @@ private fun SeekBarSection(
                                         val target = dragValueSec.toDouble()
                                         isDragging = false
                                         onSeek(target)
-                                    } else if (inRightTimeZone) {
+                                    } else if (inRightTimeToggle) {
                                         haptics.tick()
                                         showRemaining = !showRemaining
                                     } else {
@@ -1763,18 +1958,19 @@ private fun SeekBarSection(
                                 }
                                 val dx = abs(change.position.x - downX)
                                 val dy = abs(change.position.y - downY)
-                                if (!didStartDrag && dy > viewConfiguration.touchSlop && dy > dx * 1.2f) {
+                                if (!didStartDrag && dy > viewConfiguration.touchSlop && dy > dx * 1.25f) {
                                     break
                                 }
-                                if (dx > viewConfiguration.touchSlop) {
+                                if (dx > viewConfiguration.touchSlop * 0.65f) {
                                     if (!didStartDrag) {
                                         didStartDrag = true
                                         isDragging = true
+                                        dragTarget = xToFraction(change.position.x, w, h) * maxSec
+                                        dragValueSec = dragTarget
                                         haptics.tick()
                                     }
                                     change.consume()
-                                    val f = ((change.position.x - trackStartPx) / (trackEndPx - trackStartPx)).coerceIn(0f, 1f)
-                                    dragTarget = f * maxSec
+                                    dragTarget = xToFraction(change.position.x, w, h) * maxSec
                                     dragValueSec = dragTarget
                                     val bucket = (dragTarget / 4f).roundToInt()
                                     if (bucket != lastTickBucket) {
@@ -1819,14 +2015,13 @@ private fun SeekBarSection(
                         cornerRadius = corner
                     )
 
-                    val trackStartPx = 62.dp.toPx().coerceAtMost(w * 0.28f)
-                    val trackEndPx = (w - 68.dp.toPx()).coerceAtLeast(trackStartPx + 1f)
-                    val headX = lerp(trackStartPx, trackEndPx, fraction)
-                    val fillRightX = if (fraction >= 0.995f) {
-                        w
+                    // 0% starts as a crisp h x h circle; 100% fills smoothly edge-to-edge to w
+                    val fillRightX = lerp(h, w, fraction).coerceIn(h, w)
+                    val headX = (fillRightX - h * 0.36f).coerceIn(h * 0.56f, w - h * 0.36f)
+                    val barAlpha = if (isDragging) {
+                        ((fraction - 0.005f) / 0.04f).coerceIn(0.35f, 1f)
                     } else {
-                        lerp(headX + h * 0.36f, w, ((fraction - 0.88f) / 0.12f).coerceIn(0f, 1f))
-                            .coerceIn(headX + h * 0.34f, w)
+                        ((fraction - 0.015f) / 0.055f).coerceIn(0f, 1f)
                     }
 
                     clipPath(outerPath) {
@@ -1895,33 +2090,36 @@ private fun SeekBarSection(
                             }
                         }
 
-                        // Glowing vertical playhead pill (`|`)
+                        // Glowing vertical playhead pill (`|`) smoothly emerging as track progresses beyond 0%
                         val barW = if (isDragging) 3.8.dp.toPx() else 3.dp.toPx()
                         val barH = if (isDragging) h * 0.56f else h * 0.44f
-                        drawCircle(
-                            brush = Brush.radialGradient(
-                                colors = listOf(
-                                    Color.White.copy(alpha = 0.55f),
-                                    Color.Transparent
+                        if (barAlpha > 0.01f) {
+                            drawCircle(
+                                brush = Brush.radialGradient(
+                                    colors = listOf(
+                                        Color.White.copy(alpha = 0.52f * barAlpha),
+                                        Color.Transparent
+                                    ),
+                                    center = Offset(headX, centerY),
+                                    radius = barH * 0.85f
                                 ),
-                                center = Offset(headX, centerY),
-                                radius = barH * 0.85f
-                            ),
-                            radius = barH * 0.85f,
-                            center = Offset(headX, centerY)
-                        )
-                        drawRoundRect(
-                            color = Color.White,
-                            topLeft = Offset(headX - barW / 2f, centerY - barH / 2f),
-                            size = Size(barW, barH),
-                            cornerRadius = CornerRadius(barW / 2f, barW / 2f)
-                        )
+                                radius = barH * 0.85f,
+                                center = Offset(headX, centerY)
+                            )
+                            drawRoundRect(
+                                color = Color.White.copy(alpha = barAlpha),
+                                topLeft = Offset(headX - barW / 2f, centerY - barH / 2f),
+                                size = Size(barW, barH),
+                                cornerRadius = CornerRadius(barW / 2f, barW / 2f)
+                            )
+                        }
 
-                        // Embedded crisp monospace timestamps with automatic dual-clip contrast
-                        val horizPad = 15.dp.toPx()
+                        // Embedded crisp monospace timestamps with automatic dual-clip contrast & collision-free right fade
+                        val leftPad = 10.dp.toPx()
+                        val rightPad = 13.dp.toPx()
                         val leftStyle = TextStyle(
                             fontFamily = JetBrainsMonoFontFamily,
-                            fontSize = 11.5.sp,
+                            fontSize = 11.sp,
                             fontWeight = FontWeight.SemiBold,
                             shadow = Shadow(
                                 color = Color.Black.copy(alpha = 0.28f),
@@ -1931,23 +2129,46 @@ private fun SeekBarSection(
                         )
                         val rightStyle = TextStyle(
                             fontFamily = JetBrainsMonoFontFamily,
-                            fontSize = 11.5.sp,
+                            fontSize = 11.sp,
                             fontWeight = FontWeight.Medium
                         )
                         val leftLayout = textMeasurer.measure(elapsedLabel, leftStyle)
                         val rightLayout = textMeasurer.measure(rightLabel, rightStyle)
 
-                        val leftPos = Offset(horizPad, centerY - leftLayout.size.height / 2f)
-                        val rightPos = Offset(w - horizPad - rightLayout.size.width, centerY - rightLayout.size.height / 2f)
+                        val leftTextX = if (fraction < 0.02f && leftLayout.size.width < h - 8.dp.toPx()) {
+                            (h - leftLayout.size.width) / 2f
+                        } else {
+                            leftPad
+                        }
+                        val leftPos = Offset(leftTextX, centerY - leftLayout.size.height / 2f)
+                        val rightPos = Offset(w - rightPad - rightLayout.size.width, centerY - rightLayout.size.height / 2f)
+
+                        val rightLabelAlpha = if (barAlpha < 0.15f) {
+                            1f
+                        } else {
+                            ((rightPos.x - 10.dp.toPx() - (headX + barW)) / 18.dp.toPx()).coerceIn(0f, 1f)
+                        }
 
                         // Pass 1: uncovered glass channel text
                         drawText(leftLayout, color = uncoveredLeftTextColor, topLeft = leftPos)
-                        drawText(rightLayout, color = uncoveredRightTextColor, topLeft = rightPos)
+                        if (rightLabelAlpha > 0.01f) {
+                            drawText(
+                                rightLayout,
+                                color = uncoveredRightTextColor.copy(alpha = uncoveredRightTextColor.alpha * rightLabelAlpha),
+                                topLeft = rightPos
+                            )
+                        }
 
                         // Pass 2: crisp luminous white text wherever covered by the gradient pill
                         clipRect(left = 0f, top = 0f, right = fillRightX, bottom = h) {
                             drawText(leftLayout, color = Color.White, topLeft = leftPos)
-                            drawText(rightLayout, color = Color.White.copy(alpha = 0.92f), topLeft = rightPos)
+                            if (rightLabelAlpha > 0.01f) {
+                                drawText(
+                                    rightLayout,
+                                    color = Color.White.copy(alpha = 0.92f * rightLabelAlpha),
+                                    topLeft = rightPos
+                                )
+                            }
                         }
                     }
 
@@ -1970,9 +2191,9 @@ private fun SeekBarSection(
                     .align(Alignment.TopStart)
                     .offset {
                         val pillHalfPx = 28.dp.roundToPx()
-                        val startPx = 62.dp.toPx().coerceAtMost(trackWidthPx * 0.28f)
-                        val endPx = (trackWidthPx - 68.dp.toPx()).coerceAtLeast(startPx + 1f)
-                        val headX = lerp(startPx, endPx, fraction)
+                        val fillRightX = lerp(capsuleHeightPx, trackWidthPx, fraction).coerceIn(capsuleHeightPx, trackWidthPx)
+                        val headX = (fillRightX - capsuleHeightPx * 0.36f)
+                            .coerceIn(capsuleHeightPx * 0.56f, trackWidthPx - capsuleHeightPx * 0.36f)
                         val x = (headX - pillHalfPx)
                             .roundToInt()
                             .coerceIn(0, (trackWidthPx - pillHalfPx * 2).roundToInt().coerceAtLeast(0))
@@ -1995,6 +2216,257 @@ private fun SeekBarSection(
                         fontSize = 11.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = colors.textStrong
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CustomSleepTimerDialog(
+    initialMinutes: Int,
+    onConfirm: (Int) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val colors = LocalAppColors.current
+    val s = LocalStrings.current
+    val haptics = LocalAppHaptics.current
+    var minutes by remember { mutableIntStateOf(initialMinutes.coerceIn(1, 240)) }
+    var textInput by remember { mutableStateOf(minutes.toString()) }
+
+    Dialog(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .widthIn(max = 360.dp)
+                .liquidGlass(shape = RoundedCornerShape(28.dp), elevated = true)
+                .background(colors.modalBackground.copy(alpha = 0.94f), RoundedCornerShape(28.dp))
+                .padding(22.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size(36.dp)
+                        .liquidGlass(shape = CircleShape, elevated = true, selected = true)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Timer,
+                        contentDescription = null,
+                        tint = colors.textStrong,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+                Column {
+                    Text(
+                        text = s.customSleepTitle,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = colors.textStrong
+                    )
+                    Text(
+                        text = s.customSleepHint,
+                        fontSize = 11.sp,
+                        color = colors.textMuted,
+                        lineHeight = 16.sp
+                    )
+                }
+            }
+
+            // Stepper & numeric readout
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    listOf(-5 to "-5", -1 to "-1").forEach { (delta, label) ->
+                        val interaction = remember { MutableInteractionSource() }
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(44.dp)
+                                .springPressScale(interaction, 0.92f)
+                                .liquidGlass(shape = RoundedCornerShape(14.dp), elevated = true)
+                                .clickable(
+                                    interactionSource = interaction,
+                                    indication = ripple(),
+                                    onClick = {
+                                        haptics.tick()
+                                        minutes = (minutes + delta).coerceIn(1, 240)
+                                        textInput = minutes.toString()
+                                    }
+                                )
+                        ) {
+                            Text(
+                                text = label,
+                                fontFamily = JetBrainsMonoFontFamily,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = colors.textStrong
+                            )
+                        }
+                    }
+
+                    OutlinedTextField(
+                        value = textInput,
+                        onValueChange = { raw ->
+                            val digits = raw.filter { it.isDigit() }.take(3)
+                            textInput = digits
+                            digits.toIntOrNull()?.let { parsed ->
+                                minutes = parsed.coerceIn(1, 240)
+                            }
+                        },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        textStyle = TextStyle(
+                            fontFamily = JetBrainsMonoFontFamily,
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Bold,
+                            textAlign = TextAlign.Center,
+                            color = colors.textStrong
+                        ),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = colors.textStrong,
+                            unfocusedBorderColor = colors.glassBorder,
+                            cursorColor = colors.textStrong
+                        ),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.width(82.dp)
+                    )
+
+                    listOf(1 to "+1", 5 to "+5").forEach { (delta, label) ->
+                        val interaction = remember { MutableInteractionSource() }
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(44.dp)
+                                .springPressScale(interaction, 0.92f)
+                                .liquidGlass(shape = RoundedCornerShape(14.dp), elevated = true)
+                                .clickable(
+                                    interactionSource = interaction,
+                                    indication = ripple(),
+                                    onClick = {
+                                        haptics.tick()
+                                        minutes = (minutes + delta).coerceIn(1, 240)
+                                        textInput = minutes.toString()
+                                    }
+                                )
+                        ) {
+                            Text(
+                                text = label,
+                                fontFamily = JetBrainsMonoFontFamily,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = colors.textStrong
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Quick custom preset chips
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    listOf(10, 20, 90, 120).forEach { presetMin ->
+                        val selected = minutes == presetMin
+                        val chipInteraction = remember { MutableInteractionSource() }
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(36.dp)
+                                .springPressScale(chipInteraction, 0.94f)
+                                .liquidGlass(shape = CircleShape, elevated = true, selected = selected)
+                                .clickable(
+                                    interactionSource = chipInteraction,
+                                    indication = ripple(),
+                                    onClick = {
+                                        haptics.tap()
+                                        minutes = presetMin
+                                        textInput = presetMin.toString()
+                                    }
+                                )
+                        ) {
+                            Text(
+                                text = "${presetMin}m",
+                                fontFamily = JetBrainsMonoFontFamily,
+                                fontSize = 11.sp,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                color = if (selected) colors.textStrong else colors.textSecondary
+                            )
+                        }
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                val cancelInteraction = remember { MutableInteractionSource() }
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(46.dp)
+                        .springPressScale(cancelInteraction, 0.95f)
+                        .liquidGlass(shape = CircleShape, elevated = true)
+                        .clickable(
+                            interactionSource = cancelInteraction,
+                            indication = ripple(),
+                            onClick = {
+                                haptics.tap()
+                                onDismiss()
+                            }
+                        )
+                ) {
+                    Text(
+                        text = s.cancel,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = colors.textSecondary
+                    )
+                }
+
+                val confirmInteraction = remember { MutableInteractionSource() }
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .weight(1.25f)
+                        .height(46.dp)
+                        .springPressScale(confirmInteraction, 0.95f)
+                        .clip(CircleShape)
+                        .background(colors.primaryBtnBg)
+                        .clickable(
+                            interactionSource = confirmInteraction,
+                            indication = ripple(),
+                            onClick = {
+                                haptics.tap()
+                                val finalMinutes = (textInput.toIntOrNull() ?: minutes).coerceIn(1, 240)
+                                onConfirm(finalMinutes)
+                            }
+                        )
+                        .testTag("custom_sleep_confirm_button")
+                ) {
+                    Text(
+                        text = "${s.confirmSetTimer} ($minutes ${s.minutesUnit})",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = colors.primaryBtnFg,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 12.dp)
                     )
                 }
             }
