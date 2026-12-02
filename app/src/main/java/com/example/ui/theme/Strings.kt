@@ -186,7 +186,7 @@ data class AppStrings(
 
 val FaStrings = AppStrings(
     isFa = true,
-    brandName = "TO Music",
+    brandName = "XXI Player",
     scanningLibrary = "در حال اسکن…",
     rescanDesc = "به‌روزرسانی خودکار آهنگ‌های گوشی",
     switchToLightDesc = "تغییر به تم روشن شیشه‌ای",
@@ -366,7 +366,7 @@ val FaStrings = AppStrings(
 
 val EnStrings = AppStrings(
     isFa = false,
-    brandName = "TO Music",
+    brandName = "XXI Player",
     scanningLibrary = "Scanning…",
     rescanDesc = "Scan device music library",
     switchToLightDesc = "Switch to Frosted Light mode",

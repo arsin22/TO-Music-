@@ -536,7 +536,7 @@ object LyricsRepository {
             connectTimeout = timeoutMs
             readTimeout = timeoutMs
             setRequestProperty("Accept", "application/json")
-            setRequestProperty("User-Agent", "TO-Music-Android/1.0")
+            setRequestProperty("User-Agent", "XXI-Player-Android/1.0")
         }
 
         return try {

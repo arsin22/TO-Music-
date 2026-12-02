@@ -53,13 +53,13 @@ jobs:
         run: gradle :app:assembleRelease --no-daemon
 
       - name: Prepare APK file
-        run: cp app/build/outputs/apk/release/app-release.apk TO-Music.apk
+        run: cp app/build/outputs/apk/release/app-release.apk XXI-Player.apk
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: TO-Music-APK
-          path: TO-Music.apk
+          name: XXI-Player-APK
+          path: XXI-Player.apk
 
       - name: Publish APK to GitHub Releases
         continue-on-error: true
@@ -67,9 +67,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           if gh release view latest >/dev/null 2>&1; then
-            gh release upload latest TO-Music.apk --clobber
+            gh release upload latest XXI-Player.apk --clobber
           else
-            gh release create latest TO-Music.apk \
-              --title "TO Music - Latest APK" \
+            gh release create latest XXI-Player.apk \
+              --title "XXI Player - Latest APK" \
               --notes "Automatically built Android APK ready to install on your phone."
           fi

@@ -51,25 +51,46 @@ fun ChunkyPlayPauseIcon(
         val t = morph.coerceIn(0f, 1f)
         val radius = min(w, h) * 0.088f
 
-        // Left half of Play -> Left Pause pill bar
-        val lTl = lerpOffset(Offset(0.22f * w, 0.16f * h), Offset(0.19f * w, 0.16f * h), t)
-        val lTr = lerpOffset(Offset(0.54f * w, 0.33f * h), Offset(0.43f * w, 0.16f * h), t)
-        val lBr = lerpOffset(Offset(0.54f * w, 0.67f * h), Offset(0.43f * w, 0.84f * h), t)
-        val lBl = lerpOffset(Offset(0.22f * w, 0.84f * h), Offset(0.19f * w, 0.84f * h), t)
+        if (t <= 0.03f) {
+            // Unified solid rounded Play triangle with zero center seam/notch
+            path.reset()
+            path.addRoundedQuad(
+                tl = Offset(0.22f * w, 0.16f * h),
+                tr = Offset(0.84f * w, 0.485f * h),
+                br = Offset(0.84f * w, 0.515f * h),
+                bl = Offset(0.22f * w, 0.84f * h),
+                cornerRadius = radius
+            )
+            drawPath(path = path, color = tint)
+        } else {
+            // Left half of Play -> Left Pause pill bar
+            val lTl = lerpOffset(Offset(0.22f * w, 0.16f * h), Offset(0.19f * w, 0.16f * h), t)
+            val lTr = lerpOffset(Offset(0.54f * w, 0.33f * h), Offset(0.43f * w, 0.16f * h), t)
+            val lBr = lerpOffset(Offset(0.54f * w, 0.67f * h), Offset(0.43f * w, 0.84f * h), t)
+            val lBl = lerpOffset(Offset(0.22f * w, 0.84f * h), Offset(0.19f * w, 0.84f * h), t)
 
-        // Right half of Play -> Right Pause pill bar
-        val rTl = lerpOffset(Offset(0.50f * w, 0.31f * h), Offset(0.57f * w, 0.16f * h), t)
-        val rTr = lerpOffset(Offset(0.84f * w, 0.485f * h), Offset(0.81f * w, 0.16f * h), t)
-        val rBr = lerpOffset(Offset(0.84f * w, 0.515f * h), Offset(0.81f * w, 0.84f * h), t)
-        val rBl = lerpOffset(Offset(0.50f * w, 0.69f * h), Offset(0.57f * w, 0.84f * h), t)
+            // Right half of Play -> Right Pause pill bar
+            val rTl = lerpOffset(Offset(0.50f * w, 0.31f * h), Offset(0.57f * w, 0.16f * h), t)
+            val rTr = lerpOffset(Offset(0.84f * w, 0.485f * h), Offset(0.81f * w, 0.16f * h), t)
+            val rBr = lerpOffset(Offset(0.84f * w, 0.515f * h), Offset(0.81f * w, 0.84f * h), t)
+            val rBl = lerpOffset(Offset(0.50f * w, 0.69f * h), Offset(0.57f * w, 0.84f * h), t)
 
-        path.reset()
-        path.addRoundedQuad(lTl, lTr, lBr, lBl, radius)
-        drawPath(path = path, color = tint)
+            val innerRadius = radius * ((t - 0.03f) / 0.35f).coerceIn(0f, 1f)
 
-        path.reset()
-        path.addRoundedQuad(rTl, rTr, rBr, rBl, radius)
-        drawPath(path = path, color = tint)
+            path.reset()
+            path.addRoundedQuadWithRadii(
+                pts = arrayOf(lTl, lTr, lBr, lBl),
+                radii = floatArrayOf(radius, innerRadius, innerRadius, radius)
+            )
+            drawPath(path = path, color = tint)
+
+            path.reset()
+            path.addRoundedQuadWithRadii(
+                pts = arrayOf(rTl, rTr, rBr, rBl),
+                radii = floatArrayOf(innerRadius, radius, radius, innerRadius)
+            )
+            drawPath(path = path, color = tint)
+        }
     }
 }
 
@@ -213,17 +234,27 @@ private fun Path.addRoundedQuad(
     bl: Offset,
     cornerRadius: Float
 ) {
-    val pts = arrayOf(tl, tr, br, bl)
+    addRoundedQuadWithRadii(
+        pts = arrayOf(tl, tr, br, bl),
+        radii = floatArrayOf(cornerRadius, cornerRadius, cornerRadius, cornerRadius)
+    )
+}
+
+private fun Path.addRoundedQuadWithRadii(
+    pts: Array<Offset>,
+    radii: FloatArray
+) {
     for (i in pts.indices) {
         val prev = pts[(i + 3) % 4]
         val curr = pts[i]
         val next = pts[(i + 1) % 4]
+        val cr = radii[i]
 
         val dPrev = hypot(prev.x - curr.x, prev.y - curr.y).coerceAtLeast(1e-3f)
         val dNext = hypot(next.x - curr.x, next.y - curr.y).coerceAtLeast(1e-3f)
 
-        val rPrev = min(cornerRadius, dPrev * 0.45f)
-        val rNext = min(cornerRadius, dNext * 0.45f)
+        val rPrev = min(cr, dPrev * 0.45f)
+        val rNext = min(cr, dNext * 0.45f)
 
         val pIn = Offset(
             curr.x + (prev.x - curr.x) / dPrev * rPrev,

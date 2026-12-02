@@ -809,7 +809,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         val metadata = MediaMetadata.Builder()
             .setTitle(track.title)
             .setArtist(track.artist)
-            .setAlbumTitle(track.album.ifBlank { "TO Music" })
+            .setAlbumTitle(track.album.ifBlank { "XXI Player" })
             .apply { if (artworkUri != null) setArtworkUri(artworkUri) }
             .build()
 
@@ -1554,8 +1554,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
         val list = filteredTracks.ifEmpty { allTracks }
         val idx = list.indexOfFirst { it.id == activeTrack.id }
-        if (idx == -1) return list.take(3)
-        return (list.drop(idx + 1) + list.take(idx)).take(3)
+        if (idx == -1) return list.take(9)
+        return (list.drop(idx + 1) + list.take(idx)).take(9)
     }
 
     override fun onCleared() {

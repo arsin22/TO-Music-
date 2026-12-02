@@ -489,7 +489,7 @@ class PlaybackService : MediaSessionService() {
         val metadata = MediaMetadata.Builder()
             .setTitle(track.title)
             .setArtist(track.artist)
-            .setAlbumTitle(track.album.ifBlank { "TO Music" })
+            .setAlbumTitle(track.album.ifBlank { "XXI Player" })
             .apply { if (artworkUri != null) setArtworkUri(artworkUri) }
             .build()
 

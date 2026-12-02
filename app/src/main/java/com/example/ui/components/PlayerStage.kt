@@ -27,10 +27,13 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.indication
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.PressInteraction
@@ -165,6 +168,7 @@ import com.example.ui.theme.LocalStrings
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
+import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.max
@@ -321,8 +325,15 @@ fun PlayerStage(
     val hardwareAccentAlt = if (!neutralBackground && coverPalette.isChromatic) coverPalette.endColor else null
 
     val scrollState = rememberScrollState()
+    var rootBoundsInRoot by remember { mutableStateOf<Rect?>(null) }
+    var heroArtBoundsInRoot by remember { mutableStateOf<Rect?>(null) }
+    var dockedThumbBoundsInRoot by remember { mutableStateOf<Rect?>(null) }
 
-    BoxWithConstraints(modifier = rootSurfaceModifier) {
+    BoxWithConstraints(
+        modifier = rootSurfaceModifier.onGloballyPositioned { coords ->
+            rootBoundsInRoot = coords.boundsInRoot()
+        }
+    ) {
         val density = LocalDensity.current
         val containerHeightPx = with(density) { maxHeight.toPx().coerceAtLeast(320f) }
         val compactStripHeightPx = with(density) { 82.dp.toPx() }
@@ -443,28 +454,145 @@ fun PlayerStage(
             }
         }
 
+        val playerRootNestedScroll = remember(
+            isFullScreen,
+            queueTravelPx,
+            reduceMotion,
+            collapseNestedScroll,
+            upNextTracks.isNotEmpty()
+        ) {
+            object : NestedScrollConnection {
+                override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                    if (!isFullScreen || source != NestedScrollSource.UserInput) return Offset.Zero
+                    if (queueProgress.value > 0.001f && upNextTracks.isNotEmpty()) {
+                        val next = (queueProgress.value - available.y / queueTravelPx).coerceIn(0f, 1f)
+                        scope.launch { queueProgress.snapTo(next) }
+                        return Offset(0f, available.y)
+                    }
+                    return Offset.Zero
+                }
+
+                override fun onPostScroll(
+                    consumed: Offset,
+                    available: Offset,
+                    source: NestedScrollSource
+                ): Offset {
+                    if (!isFullScreen || source != NestedScrollSource.UserInput) return Offset.Zero
+                    if (available.y < 0f && upNextTracks.isNotEmpty()) {
+                        val next = (queueProgress.value - available.y / queueTravelPx).coerceIn(0f, 1f)
+                        scope.launch { queueProgress.snapTo(next) }
+                        return Offset(0f, available.y)
+                    }
+                    if (available.y > 0f && queueProgress.value <= 0.001f) {
+                        return collapseNestedScroll?.onPostScroll(consumed, available, source) ?: Offset.Zero
+                    }
+                    return Offset.Zero
+                }
+
+                override suspend fun onPreFling(available: Velocity): Velocity {
+                    if (!isFullScreen) return Velocity.Zero
+                    if (queueProgress.value > 0.001f && queueProgress.value < 0.999f) {
+                        val open = when {
+                            available.y < -320f -> true
+                            available.y > 320f -> false
+                            else -> queueProgress.value > 0.22f
+                        }
+                        haptics.tick()
+                        queueProgress.animateTo(
+                            targetValue = if (open) 1f else 0f,
+                            animationSpec = if (reduceMotion) tween(170) else spring(
+                                dampingRatio = 0.86f,
+                                stiffness = 350f
+                            ),
+                            initialVelocity = -available.y / queueTravelPx
+                        )
+                        return available
+                    }
+                    if (queueProgress.value <= 0.001f) {
+                        return collapseNestedScroll?.onPreFling(available) ?: Velocity.Zero
+                    }
+                    return Velocity.Zero
+                }
+            }
+        }
+
+        // Direct vertical drag fallback when content fits without scrolling (scrollState.maxValue == 0)
+        var directDragMode by remember { mutableIntStateOf(0) } // 1 = queueUp, -1 = collapseSheet
+        val directDraggableState = rememberDraggableState { delta ->
+            if (!isFullScreen) return@rememberDraggableState
+            if (directDragMode == 0) {
+                directDragMode = when {
+                    queueProgress.value > 0.001f -> 1
+                    delta < -1.2f && upNextTracks.isNotEmpty() -> 1
+                    delta > 1.2f && collapseNestedScroll != null -> -1
+                    else -> 0
+                }
+            }
+            when (directDragMode) {
+                1 -> {
+                    val next = (queueProgress.value - delta / queueTravelPx).coerceIn(0f, 1f)
+                    scope.launch { queueProgress.snapTo(next) }
+                }
+                -1 -> {
+                    collapseNestedScroll?.onPostScroll(
+                        consumed = Offset.Zero,
+                        available = Offset(0f, delta),
+                        source = NestedScrollSource.UserInput
+                    )
+                }
+            }
+        }
+
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .then(
-                    if (collapseNestedScroll != null && !isQueueMostlyOpen) {
-                        Modifier.nestedScroll(collapseNestedScroll)
+                    if (isFullScreen) {
+                        Modifier
+                            .nestedScroll(playerRootNestedScroll)
+                            .draggable(
+                                state = directDraggableState,
+                                orientation = Orientation.Vertical,
+                                enabled = !isQueueMostlyOpen && scrollState.maxValue == 0,
+                                onDragStarted = {
+                                    directDragMode = if (queueProgress.value > 0.001f) 1 else 0
+                                },
+                                onDragStopped = { velocity ->
+                                    val mode = directDragMode
+                                    directDragMode = 0
+                                    when (mode) {
+                                        1 -> {
+                                            val open = when {
+                                                velocity < -320f -> true
+                                                velocity > 320f -> false
+                                                else -> queueProgress.value > 0.22f
+                                            }
+                                            haptics.tick()
+                                            scope.launch {
+                                                queueProgress.animateTo(
+                                                    targetValue = if (open) 1f else 0f,
+                                                    animationSpec = if (reduceMotion) tween(170) else spring(
+                                                        dampingRatio = 0.86f,
+                                                        stiffness = 350f
+                                                    ),
+                                                    initialVelocity = -velocity / queueTravelPx
+                                                )
+                                            }
+                                        }
+                                        -1 -> {
+                                            scope.launch {
+                                                collapseNestedScroll?.onPreFling(Velocity(0f, velocity))
+                                            }
+                                        }
+                                    }
+                                }
+                            )
                     } else {
                         Modifier
                     }
                 )
                 .verticalScroll(scrollState, enabled = !isQueueMostlyOpen)
-                .graphicsLayer {
-                    val q = queueProgress.value.coerceIn(0f, 1f)
-                    if (q > 0.001f) {
-                        alpha = (1f - q * 1.9f).coerceIn(0f, 1f)
-                        val s = 1f - 0.06f * q
-                        scaleX = s
-                        scaleY = s
-                        translationY = -q * 42.dp.toPx()
-                    }
-                }
-                .padding(horizontal = 20.dp, vertical = if (isFullScreen) 6.dp else 14.dp),
+                .padding(horizontal = 20.dp, vertical = if (isFullScreen) 4.dp else 14.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
         // Top Navigation Bar
@@ -474,8 +602,10 @@ fun PlayerStage(
                 .graphicsLayer {
                     if (isFullScreen) {
                         val rp = contentRevealProvider().coerceIn(0f, 1f)
-                        alpha = ((rp - 0.24f) / 0.66f).coerceIn(0f, 1f)
-                        translationY = (1f - rp) * 16.dp.toPx()
+                        val q = queueProgress.value.coerceIn(0f, 1f)
+                        val qFade = (1f - q * 2.5f).coerceIn(0f, 1f)
+                        alpha = ((rp - 0.24f) / 0.66f).coerceIn(0f, 1f) * qFade
+                        translationY = (1f - rp) * 16.dp.toPx() - q * 18.dp.toPx()
                     }
                 },
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -649,9 +779,15 @@ fun PlayerStage(
             )
         }
 
-        Spacer(modifier = Modifier.height(if (isFullScreen) 10.dp else 10.dp))
+        Spacer(modifier = Modifier.height(if (isFullScreen) 6.dp else 10.dp))
 
         // Interactive 1:1 Horizontal Artwork Carousel (zero-jump swipe)
+        val isQueueCoverFlightActive by remember {
+            derivedStateOf {
+                isFullScreen && queueProgress.value > 0.002f &&
+                    heroArtBoundsInRoot != null && dockedThumbBoundsInRoot != null
+            }
+        }
         ArtworkCarouselStage(
             activeTrack = activeTrack,
             prevTrack = prevTrack,
@@ -660,8 +796,18 @@ fun PlayerStage(
             reduceMotion = reduceMotion,
             neutralBackground = neutralBackground,
             hardwareAccent = hardwareAccent,
-            heroArtAlphaProvider = heroArtAlphaProvider,
-            onHeroArtPositioned = onHeroArtPositioned,
+            heroArtAlphaProvider = {
+                if (isQueueCoverFlightActive) 0f else heroArtAlphaProvider()
+            },
+            queueHaloFadeProvider = {
+                if (isFullScreen) (1f - queueProgress.value.coerceIn(0f, 1f) * 3.2f).coerceIn(0f, 1f) else 1f
+            },
+            onHeroArtPositioned = { bounds ->
+                if (queueProgress.value <= 0.002f) {
+                    heroArtBoundsInRoot = bounds
+                }
+                onHeroArtPositioned?.invoke(bounds)
+            },
             onNext = onNext,
             onPrev = onPrev
         )
@@ -672,13 +818,15 @@ fun PlayerStage(
                 .graphicsLayer {
                     if (isFullScreen) {
                         val rp = contentRevealProvider().coerceIn(0f, 1f)
-                        alpha = ((rp - 0.26f) / 0.66f).coerceIn(0f, 1f)
-                        translationY = (1f - rp) * 38.dp.toPx()
+                        val q = queueProgress.value.coerceIn(0f, 1f)
+                        val qFade = (1f - q * 2.4f).coerceIn(0f, 1f)
+                        alpha = ((rp - 0.26f) / 0.66f).coerceIn(0f, 1f) * qFade
+                        translationY = (1f - rp) * 38.dp.toPx() + q * 22.dp.toPx()
                     }
                 },
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-        Spacer(modifier = Modifier.height(10.dp))
+        Spacer(modifier = Modifier.height(8.dp))
 
         LiveVisualizer(
             isPlaying = isPlaying,
@@ -1225,9 +1373,9 @@ fun PlayerStage(
             )
         }
 
-        // Up Next Queue (compact trigger bar on mobile, inline on tablet)
+        // Up Next Queue (slim trigger bar only on mobile; inline list on tablet)
         if (upNextTracks.isNotEmpty()) {
-            Spacer(modifier = Modifier.height(10.dp))
+            Spacer(modifier = Modifier.height(if (isFullScreen) 8.dp else 10.dp))
             if (!isFullScreen) {
                 HorizontalDivider(color = colors.hairlineDivider)
                 Spacer(modifier = Modifier.height(10.dp))
@@ -1237,53 +1385,19 @@ fun PlayerStage(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .widthIn(max = 420.dp)
                     .then(
                         if (isFullScreen) {
                             Modifier
                                 .springPressScale(queueHeaderInteraction, 0.98f)
-                                .liquidGlass(shape = RoundedCornerShape(20.dp), elevated = true)
-                                .pointerInput(queueTravelPx) {
-                                    val tracker = VelocityTracker()
-                                    detectVerticalDragGestures(
-                                        onDragStart = { tracker.resetTracking() },
-                                        onVerticalDrag = { change, dragAmount ->
-                                            tracker.addPosition(change.uptimeMillis, change.position)
-                                            change.consume()
-                                            val next = (queueProgress.value - dragAmount / queueTravelPx).coerceIn(0f, 1f)
-                                            scope.launch { queueProgress.snapTo(next) }
-                                        },
-                                        onDragEnd = {
-                                            val vy = tracker.calculateVelocity().y
-                                            val open = when {
-                                                vy < -380f -> true
-                                                vy > 380f -> false
-                                                else -> queueProgress.value > 0.20f
-                                            }
-                                            haptics.tick()
-                                            scope.launch {
-                                                queueProgress.animateTo(
-                                                    targetValue = if (open) 1f else 0f,
-                                                    animationSpec = if (reduceMotion) tween(180) else spring(
-                                                        dampingRatio = 0.86f,
-                                                        stiffness = 350f
-                                                    ),
-                                                    initialVelocity = -vy / queueTravelPx
-                                                )
-                                            }
-                                        },
-                                        onDragCancel = {
-                                            scope.launch {
-                                                queueProgress.animateTo(0f)
-                                            }
-                                        }
-                                    )
-                                }
+                                .liquidGlass(shape = RoundedCornerShape(18.dp), elevated = true)
                                 .clickable(
                                     interactionSource = queueHeaderInteraction,
                                     indication = ripple(),
                                     onClick = expandQueue
                                 )
-                                .padding(horizontal = 14.dp, vertical = 11.dp)
+                                .padding(horizontal = 14.dp, vertical = 9.dp)
+                                .testTag("up_next_trigger_bar")
                         } else {
                             Modifier.padding(vertical = 2.dp)
                         }
@@ -1292,6 +1406,7 @@ fun PlayerStage(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Row(
+                    modifier = Modifier.weight(1f),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
@@ -1300,18 +1415,21 @@ fun PlayerStage(
                             imageVector = Icons.Rounded.KeyboardArrowUp,
                             contentDescription = null,
                             tint = colors.textStrong,
-                            modifier = Modifier.size(18.dp)
+                            modifier = Modifier.size(16.dp)
                         )
                     }
                     Text(
                         text = if (manualQueueCount > 0) s.customQueueTitle else s.upNextTitle,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.SemiBold,
-                        color = colors.textStrong
+                        color = colors.textStrong,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
+                Spacer(modifier = Modifier.width(8.dp))
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     if (manualQueueCount > 0) {
@@ -1320,6 +1438,8 @@ fun PlayerStage(
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Medium,
                             color = colors.textStrong,
+                            maxLines = 1,
+                            softWrap = false,
                             modifier = Modifier
                                 .clip(CircleShape)
                                 .clickable {
@@ -1333,59 +1453,63 @@ fun PlayerStage(
                         text = s.tracksCount(upNextTracks.size),
                         fontFamily = JetBrainsMonoFontFamily,
                         fontSize = 11.sp,
+                        maxLines = 1,
+                        softWrap = false,
                         color = colors.textMuted
                     )
                 }
             }
 
-            Spacer(modifier = Modifier.height(10.dp))
+            if (!isFullScreen) {
+                Spacer(modifier = Modifier.height(10.dp))
 
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                upNextTracks.take(5).forEach { item ->
-                    val rowInteraction = remember { MutableInteractionSource() }
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 52.dp)
-                            .springPressScale(rowInteraction, 0.98f)
-                            .liquidGlass(shape = RoundedCornerShape(18.dp))
-                            .clickable(
-                                interactionSource = rowInteraction,
-                                indication = ripple(),
-                                onClick = {
-                                    haptics.tap()
-                                    onSelectTrack(item)
-                                }
-                            )
-                            .padding(horizontal = 14.dp, vertical = 10.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = item.title,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Medium,
-                                color = colors.textStrong,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                text = item.artist,
-                                fontSize = 11.sp,
-                                color = colors.textMuted,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        Spacer(modifier = Modifier.width(8.dp))
-                        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                            Text(
-                                text = formatDuration(item.durationSec),
-                                fontFamily = JetBrainsMonoFontFamily,
-                                fontSize = 11.sp,
-                                color = colors.textSubtle
-                            )
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    upNextTracks.take(9).forEach { item ->
+                        val rowInteraction = remember { MutableInteractionSource() }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 52.dp)
+                                .springPressScale(rowInteraction, 0.98f)
+                                .liquidGlass(shape = RoundedCornerShape(18.dp))
+                                .clickable(
+                                    interactionSource = rowInteraction,
+                                    indication = ripple(),
+                                    onClick = {
+                                        haptics.tap()
+                                        onSelectTrack(item)
+                                    }
+                                )
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = item.title,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = colors.textStrong,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = item.artist,
+                                    fontSize = 11.sp,
+                                    color = colors.textMuted,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(8.dp))
+                            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                                Text(
+                                    text = formatDuration(item.durationSec),
+                                    fontFamily = JetBrainsMonoFontFamily,
+                                    fontSize = 11.sp,
+                                    color = colors.textSubtle
+                                )
+                            }
                         }
                     }
                 }
@@ -1394,10 +1518,10 @@ fun PlayerStage(
         } // end contentReveal Column
     } // end main verticalScroll Column
 
-        // Continuous Draggable Up Next Drawer Overlay + Morphing Compact Top Header Strip
-        val showQueueOverlay by remember { derivedStateOf { isFullScreen && queueProgress.value > 0.004f && upNextTracks.isNotEmpty() } }
+        // Continuous Draggable Up Next Drawer Overlay + Morphing Cover Header Strip
+        val showQueueOverlay by remember { derivedStateOf { isFullScreen && queueProgress.value > 0.002f && upNextTracks.isNotEmpty() } }
         if (showQueueOverlay) {
-            // Compact Top Now Playing Header Strip (morphs smoothly as queue opens)
+            // Compact Top Now Playing Header Strip (anchored target slot for the morphing cover)
             Row(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
@@ -1405,11 +1529,8 @@ fun PlayerStage(
                     .padding(horizontal = 18.dp, vertical = 8.dp)
                     .graphicsLayer {
                         val q = queueProgress.value.coerceIn(0f, 1f)
-                        alpha = ((q - 0.14f) / 0.65f).coerceIn(0f, 1f)
-                        translationY = (1f - q) * 28.dp.toPx()
-                        val s = 0.94f + 0.06f * q
-                        scaleX = s
-                        scaleY = s
+                        alpha = ((q - 0.22f) / 0.58f).coerceIn(0f, 1f)
+                        translationY = (1f - q) * 24.dp.toPx()
                     }
                     .liquidGlass(shape = RoundedCornerShape(24.dp), elevated = true)
                     .clickable(onClick = collapseQueue)
@@ -1417,13 +1538,23 @@ fun PlayerStage(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                TrackArtwork(
-                    title = activeTrack.title,
-                    coverFilePath = activeTrack.coverFilePath,
-                    accentHue = activeTrack.accentHue,
-                    size = ArtworkSize.SM,
-                    isPlaying = isPlaying
-                )
+                Box(
+                    modifier = Modifier
+                        .size(ArtworkSize.SM.dp)
+                        .onGloballyPositioned { coords ->
+                            dockedThumbBoundsInRoot = coords.boundsInRoot()
+                        }
+                ) {
+                    if (heroArtBoundsInRoot == null) {
+                        TrackArtwork(
+                            title = activeTrack.title,
+                            coverFilePath = activeTrack.coverFilePath,
+                            accentHue = activeTrack.accentHue,
+                            size = ArtworkSize.SM,
+                            isPlaying = isPlaying
+                        )
+                    }
+                }
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = activeTrack.title,
@@ -1662,6 +1793,44 @@ fun PlayerStage(
                     }
                 }
             }
+
+            // Single continuous floating cover artwork morphing 1:1 from Hero center -> Header corner thumbnail (above drawer)
+            val startBounds = heroArtBoundsInRoot
+            val endBounds = dockedThumbBoundsInRoot
+            val rootTopLeft = rootBoundsInRoot?.topLeft ?: Offset.Zero
+            if (startBounds != null && endBounds != null && startBounds.width > 1f) {
+                val startLocal = startBounds.translate(-rootTopLeft)
+                val endLocal = endBounds.translate(-rootTopLeft)
+                val endScale = (endLocal.width / startLocal.width).coerceAtLeast(0.1f)
+                val restScale = if (isPlaying) 1f else 0.93f
+
+                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        TrackArtwork(
+                            title = activeTrack.title,
+                            coverFilePath = activeTrack.coverFilePath,
+                            accentHue = activeTrack.accentHue,
+                            size = ArtworkSize.LG,
+                            isPlaying = isPlaying,
+                            modifier = Modifier.graphicsLayer {
+                                val q = queueProgress.value.coerceIn(0f, 1f)
+                                val easedPos = FastOutSlowInEasing.transform(q)
+                                val cx = lerp(startLocal.center.x, endLocal.center.x, easedPos)
+                                val cy = lerp(startLocal.center.y, endLocal.center.y, easedPos)
+                                // Subtle swell lift at start of pull-up before smoothly shrinking into header corner
+                                val swell = sin(PI * (q / 0.28f).coerceIn(0f, 1f)).toFloat() * 0.045f * (1f - q)
+                                val s = lerp(restScale, endScale, easedPos) + swell
+                                scaleX = s
+                                scaleY = s
+                                translationX = cx - startLocal.width / 2f
+                                translationY = cy - startLocal.height / 2f
+                                clip = true
+                                shape = RoundedCornerShape(lerp(28f, 68f, q).dp)
+                            }
+                        )
+                    }
+                }
+            }
         }
     }
 }
@@ -1676,6 +1845,7 @@ private fun ArtworkCarouselStage(
     neutralBackground: Boolean,
     hardwareAccent: Color? = null,
     heroArtAlphaProvider: () -> Float = { 1f },
+    queueHaloFadeProvider: () -> Float = { 1f },
     onHeroArtPositioned: ((Rect) -> Unit)? = null,
     onNext: () -> Unit,
     onPrev: () -> Unit
@@ -1802,7 +1972,9 @@ private fun ArtworkCarouselStage(
                     modifier = Modifier
                         .size(296.dp)
                         .graphicsLayer {
-                            alpha = (if (isPlaying) 1f else 0.72f) * (1f - abs(swipeProgress) * 0.45f)
+                            alpha = (if (isPlaying) 1f else 0.72f) *
+                                (1f - abs(swipeProgress) * 0.45f) *
+                                queueHaloFadeProvider().coerceIn(0f, 1f)
                         }
                         .background(
                             Brush.radialGradient(

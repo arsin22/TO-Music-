@@ -8,6 +8,14 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffXfermode
+import android.graphics.RadialGradient
+import android.graphics.RectF
+import android.graphics.Shader
 import android.net.Uri
 import android.view.View
 import android.widget.RemoteViews
@@ -20,6 +28,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import java.io.File
+import kotlin.math.max
+import kotlin.math.min
 
 class ToMusicWidgetProvider : AppWidgetProvider() {
 
@@ -42,13 +52,23 @@ class ToMusicWidgetProvider : AppWidgetProvider() {
             val ids = manager.getAppWidgetIds(component)
             if (ids.isEmpty()) return
 
-            val decodedArt = decodeSmallBitmap(context, coverFilePath, 160)
+            val density = context.resources.displayMetrics.density
+            val targetArtPx = (72f * density).toInt().coerceIn(144, 288)
+            val decodedArt = decodeSmallBitmap(context, coverFilePath, targetArtPx)
+            val roundedArt = decodedArt?.let {
+                createRoundedSquircleBitmap(it, targetArtPx, 18f * density)
+            }
+            val glowBitmap = decodedArt?.let { extractCoverGlowColor(it) }?.let { accent ->
+                createAmbientGlowBitmap(accent)
+            }
+
             for (appWidgetId in ids) {
                 val views = buildRemoteViews(
                     context = context,
                     title = title,
                     artist = artist,
-                    artBitmap = decodedArt,
+                    artBitmap = roundedArt,
+                    glowBitmap = glowBitmap,
                     isPlaying = isPlaying,
                     isFavorite = isFavorite
                 )
@@ -61,6 +81,7 @@ class ToMusicWidgetProvider : AppWidgetProvider() {
             title: String?,
             artist: String?,
             artBitmap: Bitmap?,
+            glowBitmap: Bitmap?,
             isPlaying: Boolean,
             isFavorite: Boolean
         ): RemoteViews {
@@ -75,18 +96,25 @@ class ToMusicWidgetProvider : AppWidgetProvider() {
                 artist?.takeIf { it.isNotBlank() } ?: context.getString(R.string.now_playing)
             )
 
+            if (glowBitmap != null) {
+                views.setImageViewBitmap(R.id.widget_accent_glow, glowBitmap)
+                views.setViewVisibility(R.id.widget_accent_glow, View.VISIBLE)
+            } else {
+                views.setViewVisibility(R.id.widget_accent_glow, View.GONE)
+            }
+
             if (artBitmap != null) {
                 views.setImageViewBitmap(R.id.widget_artwork, artBitmap)
                 views.setViewPadding(R.id.widget_artwork, 0, 0, 0, 0)
             } else {
-                val padPx = (16 * context.resources.displayMetrics.density).toInt()
+                val padPx = (18 * context.resources.displayMetrics.density).toInt()
                 views.setImageViewResource(R.id.widget_artwork, R.drawable.ic_notif_music)
                 views.setViewPadding(R.id.widget_artwork, padPx, padPx, padPx, padPx)
             }
 
             views.setImageViewResource(
                 R.id.widget_btn_play,
-                if (isPlaying) R.drawable.ic_notif_pause else R.drawable.ic_notif_play
+                if (isPlaying) R.drawable.ic_widget_pause else R.drawable.ic_widget_play
             )
             views.setImageViewResource(
                 R.id.widget_btn_favorite,
@@ -95,14 +123,14 @@ class ToMusicWidgetProvider : AppWidgetProvider() {
             views.setInt(
                 R.id.widget_btn_favorite,
                 "setColorFilter",
-                if (isFavorite) 0xFFFB7185.toInt() else 0xB8FFFFFF.toInt()
+                if (isFavorite) 0xFFFB7185.toInt() else 0xD8FFFFFF.toInt()
             )
             views.setViewVisibility(
                 R.id.widget_btn_favorite,
                 if (title.isNullOrBlank()) View.INVISIBLE else View.VISIBLE
             )
 
-            // Open app when tapping root or track info/artwork
+            // Open app when tapping track info or artwork
             val openAppIntent = Intent(context, MainActivity::class.java).apply {
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
             }
@@ -133,6 +161,78 @@ class ToMusicWidgetProvider : AppWidgetProvider() {
             )
 
             return views
+        }
+
+        private fun createRoundedSquircleBitmap(source: Bitmap, targetPx: Int, radiusPx: Float): Bitmap {
+            val out = Bitmap.createBitmap(targetPx, targetPx, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(out)
+            val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+            val rect = RectF(0f, 0f, targetPx.toFloat(), targetPx.toFloat())
+            val corner = min(radiusPx, targetPx * 0.28f)
+            canvas.drawRoundRect(rect, corner, corner, paint)
+            paint.xfermode = PorterDuffXfermode(PorterDuff.Mode.SRC_IN)
+
+            val scale = max(targetPx.toFloat() / source.width, targetPx.toFloat() / source.height)
+            val drawW = source.width * scale
+            val drawH = source.height * scale
+            val left = (targetPx - drawW) / 2f
+            val top = (targetPx - drawH) / 2f
+            canvas.drawBitmap(source, null, RectF(left, top, left + drawW, top + drawH), paint)
+            return out
+        }
+
+        private fun extractCoverGlowColor(bitmap: Bitmap): Int? {
+            val w = bitmap.width
+            val h = bitmap.height
+            if (w <= 0 || h <= 0) return null
+            var bestScore = 0f
+            var bestColor = 0
+            val hsv = FloatArray(3)
+            val stepX = max(1, w / 10)
+            val stepY = max(1, h / 10)
+            for (y in 0 until h step stepY) {
+                for (x in 0 until w step stepX) {
+                    val px = bitmap.getPixel(x, y)
+                    Color.colorToHSV(px, hsv)
+                    val sat = hsv[1]
+                    val value = hsv[2]
+                    if (sat >= 0.22f && value in 0.22f..0.95f) {
+                        val score = sat * (0.6f + value * 0.4f)
+                        if (score > bestScore) {
+                            bestScore = score
+                            hsv[1] = min(0.85f, max(0.45f, sat * 1.15f))
+                            hsv[2] = max(0.58f, value)
+                            bestColor = Color.HSVToColor(hsv)
+                        }
+                    }
+                }
+            }
+            return if (bestScore > 0f) bestColor else null
+        }
+
+        private fun createAmbientGlowBitmap(accentColor: Int): Bitmap {
+            val w = 240
+            val h = 110
+            val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(out)
+            val r = Color.red(accentColor)
+            val g = Color.green(accentColor)
+            val b = Color.blue(accentColor)
+            val center = Color.argb(92, r, g, b)
+            val mid = Color.argb(38, r, g, b)
+            val edge = Color.argb(0, r, g, b)
+
+            val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+            paint.shader = RadialGradient(
+                w * 0.24f,
+                h * 0.50f,
+                w * 0.68f,
+                intArrayOf(center, mid, edge),
+                floatArrayOf(0f, 0.45f, 1f),
+                Shader.TileMode.CLAMP
+            )
+            canvas.drawRect(0f, 0f, w.toFloat(), h.toFloat(), paint)
+            return out
         }
 
         private fun broadcastPendingIntent(context: Context, action: String, reqCode: Int): PendingIntent {

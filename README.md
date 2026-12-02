@@ -1,4 +1,4 @@
-# TO Music — Android
+# XXI Player — Android
 
 Native Android music player rewritten in **Kotlin** and **Jetpack Compose** with Material 3, Persian RTL dark-glassmorphic styling, and Media3 background playback.
 
