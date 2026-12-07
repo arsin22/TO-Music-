@@ -439,14 +439,16 @@ fun PlayerStage(
                             else -> queueProgress.value > 0.68f
                         }
                         haptics.tick()
-                        queueProgress.animateTo(
-                            targetValue = if (stayOpen) 1f else 0f,
-                            animationSpec = if (reduceMotion) tween(160) else spring(
-                                dampingRatio = 0.86f,
-                                stiffness = 340f
-                            ),
-                            initialVelocity = -available.y / queueTravelPx
-                        )
+                        scope.launch {
+                            queueProgress.animateTo(
+                                targetValue = if (stayOpen) 1f else 0f,
+                                animationSpec = if (reduceMotion) tween(160) else spring(
+                                    dampingRatio = 0.86f,
+                                    stiffness = 340f
+                                ),
+                                initialVelocity = -available.y / queueTravelPx
+                            )
+                        }
                         return available
                     }
                     return Velocity.Zero
@@ -468,6 +470,10 @@ fun PlayerStage(
                         val next = (queueProgress.value - available.y / queueTravelPx).coerceIn(0f, 1f)
                         scope.launch { queueProgress.snapTo(next) }
                         return Offset(0f, available.y)
+                    }
+                    if (queueProgress.value <= 0.001f) {
+                        val parentPre = collapseNestedScroll?.onPreScroll(available, source) ?: Offset.Zero
+                        if (parentPre != Offset.Zero) return parentPre
                     }
                     return Offset.Zero
                 }
@@ -498,18 +504,27 @@ fun PlayerStage(
                             else -> queueProgress.value > 0.22f
                         }
                         haptics.tick()
-                        queueProgress.animateTo(
-                            targetValue = if (open) 1f else 0f,
-                            animationSpec = if (reduceMotion) tween(170) else spring(
-                                dampingRatio = 0.86f,
-                                stiffness = 350f
-                            ),
-                            initialVelocity = -available.y / queueTravelPx
-                        )
+                        scope.launch {
+                            queueProgress.animateTo(
+                                targetValue = if (open) 1f else 0f,
+                                animationSpec = if (reduceMotion) tween(170) else spring(
+                                    dampingRatio = 0.86f,
+                                    stiffness = 350f
+                                ),
+                                initialVelocity = -available.y / queueTravelPx
+                            )
+                        }
                         return available
                     }
                     if (queueProgress.value <= 0.001f) {
                         return collapseNestedScroll?.onPreFling(available) ?: Velocity.Zero
+                    }
+                    return Velocity.Zero
+                }
+
+                override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
+                    if (isFullScreen && queueProgress.value <= 0.001f) {
+                        return collapseNestedScroll?.onPostFling(consumed, available) ?: Velocity.Zero
                     }
                     return Velocity.Zero
                 }
@@ -534,11 +549,19 @@ fun PlayerStage(
                     scope.launch { queueProgress.snapTo(next) }
                 }
                 -1 -> {
-                    collapseNestedScroll?.onPostScroll(
-                        consumed = Offset.Zero,
-                        available = Offset(0f, delta),
+                    val available = Offset(0f, delta)
+                    val pre = collapseNestedScroll?.onPreScroll(
+                        available = available,
                         source = NestedScrollSource.UserInput
-                    )
+                    ) ?: Offset.Zero
+                    val remainingY = delta - pre.y
+                    if (remainingY > 0.01f) {
+                        collapseNestedScroll?.onPostScroll(
+                            consumed = pre,
+                            available = Offset(0f, remainingY),
+                            source = NestedScrollSource.UserInput
+                        )
+                    }
                 }
             }
         }
@@ -582,6 +605,11 @@ fun PlayerStage(
                                         -1 -> {
                                             scope.launch {
                                                 collapseNestedScroll?.onPreFling(Velocity(0f, velocity))
+                                            }
+                                        }
+                                        else -> {
+                                            scope.launch {
+                                                collapseNestedScroll?.onPostFling(Velocity.Zero, Velocity(0f, velocity))
                                             }
                                         }
                                     }

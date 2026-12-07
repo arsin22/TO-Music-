@@ -1265,6 +1265,20 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         showNotice(if (isFa) "به‌عنوان آهنگ بعدی در صف قرار گرفت." else "Queued to play next.")
     }
 
+    fun addTrackToQueue(id: String) {
+        val isFa = isFaNow()
+        if (id == _activeTrackId.value) {
+            showNotice(if (isFa) "این آهنگ هم‌اکنون در حال پخش است." else "This song is already playing.")
+            return
+        }
+        if (id in _manualQueueIds.value) {
+            showNotice(if (isFa) "این آهنگ از قبل در صف پخش وجود دارد." else "This song is already in the queue.")
+            return
+        }
+        _manualQueueIds.value = _manualQueueIds.value + id
+        showNotice(if (isFa) "به انتهای صف پخش اضافه شد." else "Added to playback queue.")
+    }
+
     fun clearManualQueue() {
         _manualQueueIds.value = emptyList()
         showNotice(if (isFaNow()) "صف پخش انتخابی پاک شد." else "Custom queue cleared.")

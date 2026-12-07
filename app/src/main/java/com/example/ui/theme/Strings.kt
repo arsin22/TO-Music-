@@ -181,7 +181,21 @@ data class AppStrings(
     val fastScrubSpeedDesc: String,
     val holdSpeedHint: String,
     val ringtoneShort: String,
-    val libraryControlsDesc: String
+    val libraryControlsDesc: String,
+    val offlineLyricsNotice: String,
+    val shareTrack: String,
+    val shareTrackError: String,
+    val goToArtist: String,
+    val goToAlbum: String,
+    val trackInfo: String,
+    val fileFormatLabel: String,
+    val fileSizeLabel: String,
+    val fileBitrateLabel: String,
+    val fileDurationLabel: String,
+    val filePlayCountLabel: String,
+    val fileNameLabel: String,
+    val fileLocationLabel: String,
+    val fastScrollerDesc: String
 )
 
 val FaStrings = AppStrings(
@@ -361,7 +375,21 @@ val FaStrings = AppStrings(
     fastScrubSpeedDesc = "با نگه‌داشتن دست روی دکمه بعدی یا قبلی، آهنگ با این سرعت جلو یا عقب می‌رود",
     holdSpeedHint = "پخش با سرعت",
     ringtoneShort = "زنگ گوشی",
-    libraryControlsDesc = "جستجو، فیلترها و تنظیمات"
+    libraryControlsDesc = "جستجو، فیلترها و تنظیمات",
+    offlineLyricsNotice = "اینترنت متصل نیست — برای دریافت آنلاین متن آهنگ به اینترنت وصل شوید.",
+    shareTrack = "اشتراک‌گذاری / ارسال آهنگ",
+    shareTrackError = "امکان اشتراک‌گذاری این فایل صوتی وجود ندارد.",
+    goToArtist = "مشاهده آهنگ‌های هنرمند",
+    goToAlbum = "مشاهده آلبوم",
+    trackInfo = "مشخصات فنی فایل",
+    fileFormatLabel = "فرمت صوتی",
+    fileSizeLabel = "حجم فایل",
+    fileBitrateLabel = "بیت‌ریت تقریبی",
+    fileDurationLabel = "مدت زمان",
+    filePlayCountLabel = "تعداد پخش",
+    fileNameLabel = "نام فایل",
+    fileLocationLabel = "مسیر ذخیره‌سازی",
+    fastScrollerDesc = "اسکرول سریع فهرست آهنگ‌ها"
 )
 
 val EnStrings = AppStrings(
@@ -541,7 +569,21 @@ val EnStrings = AppStrings(
     fastScrubSpeedDesc = "Hold Next to fast-forward or Prev to rewind like a car stereo",
     holdSpeedHint = "Scrubbing at",
     ringtoneShort = "Ringtone",
-    libraryControlsDesc = "Search, filters & settings"
+    libraryControlsDesc = "Search, filters & settings",
+    offlineLyricsNotice = "You're offline — connect to Wi-Fi or mobile data to fetch lyrics online.",
+    shareTrack = "Share Audio File",
+    shareTrackError = "Could not share this audio file.",
+    goToArtist = "Go to Artist",
+    goToAlbum = "Go to Album",
+    trackInfo = "Track Details & File Info",
+    fileFormatLabel = "Format",
+    fileSizeLabel = "File Size",
+    fileBitrateLabel = "Est. Bitrate",
+    fileDurationLabel = "Duration",
+    filePlayCountLabel = "Play Count",
+    fileNameLabel = "File Name",
+    fileLocationLabel = "Location",
+    fastScrollerDesc = "Fast scroll track list"
 )
 
 val LocalStrings = staticCompositionLocalOf { EnStrings }

@@ -58,7 +58,6 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.Tune
-import androidx.compose.material.icons.rounded.WifiOff
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -71,6 +70,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -104,6 +104,8 @@ import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.util.lerp
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
@@ -323,6 +325,10 @@ fun ToMusicApp(
     var miniBarRect by remember { mutableStateOf<Rect?>(null) }
     var heroArtRect by remember { mutableStateOf<Rect?>(null) }
     var skipNextEffectAnimation by remember { mutableStateOf(false) }
+    var isUserDraggingSheet by remember { mutableStateOf(false) }
+    var isSettlingSheet by remember { mutableStateOf(false) }
+    var dragTargetProgress by remember { mutableFloatStateOf(if (state.isMobileSheetOpen) 1f else 0f) }
+    var sheetSettleJob by remember { mutableStateOf<Job?>(null) }
 
     LaunchedEffect(state.isMobileSheetOpen, state.activeTrack == null, reduceMotion) {
         val target = if (state.isMobileSheetOpen && state.activeTrack != null) 1f else 0f
@@ -330,23 +336,69 @@ fun ToMusicApp(
             skipNextEffectAnimation = false
             return@LaunchedEffect
         }
+        isUserDraggingSheet = false
+        sheetSettleJob?.cancel()
+        sheetSettleJob = null
+        isSettlingSheet = false
+        dragTargetProgress = target
         if (kotlin.math.abs(expandProgress.value - target) > 0.002f) {
-            expandProgress.animateTo(
-                targetValue = target,
-                animationSpec = when {
-                    reduceMotion -> tween(150)
-                    target == 0f -> spring(
-                        dampingRatio = Spring.DampingRatioNoBouncy,
-                        stiffness = 380f
-                    )
-                    else -> spring(
-                        dampingRatio = 0.90f,
-                        stiffness = 340f
-                    )
-                }
-            )
-        } else if (target == 0f && expandProgress.value != 0f) {
+            isSettlingSheet = true
+            try {
+                expandProgress.animateTo(
+                    targetValue = target,
+                    animationSpec = when {
+                        reduceMotion -> tween(150)
+                        target == 0f -> spring(
+                            dampingRatio = Spring.DampingRatioNoBouncy,
+                            stiffness = 400f
+                        )
+                        else -> spring(
+                            dampingRatio = 0.90f,
+                            stiffness = 350f
+                        )
+                    }
+                )
+            } finally {
+                isSettlingSheet = false
+            }
+        }
+        if (target == 0f && expandProgress.value != 0f) {
             expandProgress.snapTo(0f)
+        } else if (target == 1f && expandProgress.value != 1f) {
+            expandProgress.snapTo(1f)
+        }
+    }
+
+    // Watchdog: guarantees sheet never stays frozen mid-air if gesture coroutine is cancelled
+    LaunchedEffect(
+        isUserDraggingSheet,
+        isSettlingSheet,
+        expandProgress.isRunning,
+        state.isMobileSheetOpen,
+        state.activeTrack == null,
+        reduceMotion
+    ) {
+        if (isUserDraggingSheet || isSettlingSheet || expandProgress.isRunning) return@LaunchedEffect
+        val target = if (state.isMobileSheetOpen && state.activeTrack != null) 1f else 0f
+        if (kotlin.math.abs(expandProgress.value - target) > 0.002f) {
+            delay(28L)
+            if (!isUserDraggingSheet && !isSettlingSheet && !expandProgress.isRunning &&
+                kotlin.math.abs(expandProgress.value - target) > 0.002f
+            ) {
+                isSettlingSheet = true
+                try {
+                    expandProgress.animateTo(
+                        targetValue = target,
+                        animationSpec = if (reduceMotion) tween(140) else spring(
+                            dampingRatio = Spring.DampingRatioNoBouncy,
+                            stiffness = 420f
+                        )
+                    )
+                    expandProgress.snapTo(target)
+                } finally {
+                    isSettlingSheet = false
+                }
+            }
         }
     }
 
@@ -376,12 +428,59 @@ fun ToMusicApp(
             val screenHeightPx = with(density) { maxHeight.toPx().coerceAtLeast(1f) }
             val dragSpanPx = with(density) { (maxHeight - 72.dp).toPx().coerceAtLeast(160f) }
 
-            val collapseNestedScroll = remember(dragSpanPx) {
+            val snapSheetByDelta: (Float) -> Unit = { dy ->
+                sheetSettleJob?.cancel()
+                sheetSettleJob = null
+                isSettlingSheet = false
+                val base = if (isUserDraggingSheet) dragTargetProgress else expandProgress.value
+                val next = (base - dy / dragSpanPx).coerceIn(0f, 1f)
+                isUserDraggingSheet = true
+                dragTargetProgress = next
+                scope.launch {
+                    if (isUserDraggingSheet) {
+                        expandProgress.snapTo(dragTargetProgress)
+                    }
+                }
+            }
+
+            val settlePlayerSheet: (Boolean, Float) -> Unit = { expand, velocityPx ->
+                isUserDraggingSheet = false
+                val target = if (expand) 1f else 0f
+                dragTargetProgress = target
+                if (state.isMobileSheetOpen != expand) {
+                    skipNextEffectAnimation = true
+                    viewModel.setMobileSheetOpen(expand)
+                }
+                sheetSettleJob?.cancel()
+                isSettlingSheet = true
+                sheetSettleJob = scope.launch {
+                    try {
+                        expandProgress.animateTo(
+                            targetValue = target,
+                            animationSpec = when {
+                                reduceMotion -> tween(150)
+                                !expand -> spring(
+                                    dampingRatio = Spring.DampingRatioNoBouncy,
+                                    stiffness = 410f
+                                )
+                                else -> spring(dampingRatio = 0.90f, stiffness = 360f)
+                            },
+                            initialVelocity = (-velocityPx / dragSpanPx).coerceIn(-7f, 7f)
+                        )
+                        expandProgress.snapTo(target)
+                    } finally {
+                        isSettlingSheet = false
+                    }
+                }
+            }
+
+            val collapseNestedScroll = remember(dragSpanPx, reduceMotion) {
                 object : NestedScrollConnection {
                     override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-                        if (source == NestedScrollSource.UserInput && expandProgress.value < 0.999f) {
-                            val next = (expandProgress.value - available.y / dragSpanPx).coerceIn(0f, 1f)
-                            scope.launch { expandProgress.snapTo(next) }
+                        if (source == NestedScrollSource.UserInput &&
+                            (expandProgress.value < 0.999f || isUserDraggingSheet)
+                        ) {
+                            snapSheetByDelta(available.y)
                             return Offset(0f, available.y)
                         }
                         return Offset.Zero
@@ -393,39 +492,38 @@ fun ToMusicApp(
                         source: NestedScrollSource
                     ): Offset {
                         if (source == NestedScrollSource.UserInput && available.y > 0f) {
-                            val next = (expandProgress.value - available.y / dragSpanPx).coerceIn(0f, 1f)
-                            scope.launch { expandProgress.snapTo(next) }
+                            snapSheetByDelta(available.y)
                             return Offset(0f, available.y)
                         }
                         return Offset.Zero
                     }
 
                     override suspend fun onPreFling(available: Velocity): Velocity {
-                        if (expandProgress.value < 0.999f) {
+                        if (expandProgress.value < 0.999f || isUserDraggingSheet) {
+                            val currentP = if (isUserDraggingSheet) dragTargetProgress else expandProgress.value
                             val shouldExpand = when {
-                                available.y > 450f -> false
-                                available.y < -450f -> true
-                                else -> expandProgress.value > 0.72f
+                                available.y > 420f -> false
+                                available.y < -420f -> true
+                                else -> currentP > 0.72f
                             }
-                            val target = if (shouldExpand) 1f else 0f
                             haptics.tick()
-                            if (state.isMobileSheetOpen != shouldExpand) {
-                                skipNextEffectAnimation = true
-                                viewModel.setMobileSheetOpen(shouldExpand)
-                            }
-                            expandProgress.animateTo(
-                                targetValue = target,
-                                animationSpec = when {
-                                    reduceMotion -> tween(150)
-                                    !shouldExpand -> spring(
-                                        dampingRatio = Spring.DampingRatioNoBouncy,
-                                        stiffness = 380f
-                                    )
-                                    else -> spring(dampingRatio = 0.90f, stiffness = 340f)
-                                },
-                                initialVelocity = -available.y / dragSpanPx
-                            )
+                            settlePlayerSheet(shouldExpand, available.y)
                             return available
+                        }
+                        return Velocity.Zero
+                    }
+
+                    override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
+                        if (isUserDraggingSheet ||
+                            (!isSettlingSheet && expandProgress.value > 0.002f && expandProgress.value < 0.998f)
+                        ) {
+                            val currentP = if (isUserDraggingSheet) dragTargetProgress else expandProgress.value
+                            val shouldExpand = when {
+                                available.y > 420f -> false
+                                available.y < -420f -> true
+                                else -> currentP > 0.72f
+                            }
+                            settlePlayerSheet(shouldExpand, available.y)
                         }
                         return Velocity.Zero
                     }
@@ -583,32 +681,6 @@ fun ToMusicApp(
                     }
                 }
 
-                // Offline indicator banner
-                AnimatedVisibility(visible = !state.isOnline) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .background(colors.accentAmber.copy(alpha = 0.12f))
-                            .padding(horizontal = 16.dp, vertical = 7.dp),
-                        horizontalArrangement = Arrangement.Center,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.WifiOff,
-                            contentDescription = null,
-                            tint = colors.accentAmber,
-                            modifier = Modifier.size(15.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = s.offlineBanner,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = colors.accentAmberText
-                        )
-                    }
-                }
-
                 // Adaptive Full-Screen Content (Compact Edge-to-Edge Phone vs Two-Pane Tablet)
                 BoxWithConstraints(
                     modifier = Modifier
@@ -700,6 +772,8 @@ fun ToMusicApp(
                                 onBulkDelete = viewModel::bulkDelete,
                                 onBulkQueue = viewModel::bulkQueue,
                                 onPlayNextInQueue = viewModel::playNextInQueue,
+                                onAddTrackToQueue = viewModel::addTrackToQueue,
+                                onShowNotice = viewModel::showNotice,
                                 onOpenTrackLyrics = { viewModel.openLyricsModal(it) },
                                 onOpenTrackRingtone = { viewModel.openRingtoneModal(it) },
                                 onOpenTrackEdit = { viewModel.openEditModal(it) },
@@ -798,6 +872,8 @@ fun ToMusicApp(
                                 onBulkDelete = viewModel::bulkDelete,
                                 onBulkQueue = viewModel::bulkQueue,
                                 onPlayNextInQueue = viewModel::playNextInQueue,
+                                onAddTrackToQueue = viewModel::addTrackToQueue,
+                                onShowNotice = viewModel::showNotice,
                                 onOpenTrackLyrics = { viewModel.openLyricsModal(it) },
                                 onOpenTrackRingtone = { viewModel.openRingtoneModal(it) },
                                 onOpenTrackEdit = { viewModel.openEditModal(it) },
@@ -867,37 +943,16 @@ fun ToMusicApp(
                                     onNext = { viewModel.handlePlayNext(false) },
                                     onExpand = { viewModel.setMobileSheetOpen(true) },
                                     onDragDelta = { dy ->
-                                        val next = (expandProgress.value - dy / dragSpanPx).coerceIn(0f, 1f)
-                                        scope.launch { expandProgress.snapTo(next) }
+                                        snapSheetByDelta(dy)
                                     },
                                     onDragEnd = { vy ->
+                                        val currentP = if (isUserDraggingSheet) dragTargetProgress else expandProgress.value
                                         val shouldExpand = when {
                                             vy < -420f -> true
                                             vy > 420f -> false
-                                            else -> expandProgress.value > 0.22f
+                                            else -> currentP > 0.22f
                                         }
-                                        val target = if (shouldExpand) 1f else 0f
-                                        if (state.isMobileSheetOpen != shouldExpand) {
-                                            skipNextEffectAnimation = true
-                                            viewModel.setMobileSheetOpen(shouldExpand)
-                                        }
-                                        scope.launch {
-                                            expandProgress.animateTo(
-                                                targetValue = target,
-                                                animationSpec = when {
-                                                    reduceMotion -> tween(150)
-                                                    !shouldExpand -> spring(
-                                                        dampingRatio = Spring.DampingRatioNoBouncy,
-                                                        stiffness = 380f
-                                                    )
-                                                    else -> spring(
-                                                        dampingRatio = 0.90f,
-                                                        stiffness = 340f
-                                                    )
-                                                },
-                                                initialVelocity = -vy / dragSpanPx
-                                            )
-                                        }
+                                        settlePlayerSheet(shouldExpand, vy)
                                     },
                                     artAlphaProvider = {
                                         val p = expandProgress.value.coerceIn(0f, 1f)
@@ -1178,6 +1233,7 @@ fun ToMusicApp(
             progressFlow = viewModel.playbackProgressFlow,
             isPlaying = state.isPlaying,
             playbackRate = state.playbackRate,
+            isOnline = state.isOnline,
             onTogglePlay = viewModel::togglePlay,
             onSeek = viewModel::seekTo,
             onSaveLyrics = viewModel::saveLyrics,

@@ -6,6 +6,10 @@ import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -26,6 +30,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -43,6 +48,7 @@ import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.WifiOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -115,6 +121,7 @@ fun LyricsModal(
     progressFlow: StateFlow<PlaybackProgress>,
     isPlaying: Boolean,
     playbackRate: Float,
+    isOnline: Boolean = true,
     onTogglePlay: () -> Unit,
     onSeek: (Double) -> Unit,
     onSaveLyrics: (trackId: String, plainLyrics: String?, syncedLyrics: String?) -> Unit,
@@ -146,6 +153,22 @@ fun LyricsModal(
     }
     var savedNotice by remember(track.id) { mutableStateOf(false) }
     var syncOffsetSec by remember(track.id) { mutableDoubleStateOf(0.0) }
+    var offlineNoticeVisible by remember { mutableStateOf(false) }
+    var offlineNoticeNonce by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(offlineNoticeNonce) {
+        if (offlineNoticeNonce > 0) {
+            offlineNoticeVisible = true
+            delay(2800L)
+            offlineNoticeVisible = false
+        }
+    }
+
+    LaunchedEffect(isOnline) {
+        if (isOnline) {
+            offlineNoticeVisible = false
+        }
+    }
 
     // 60fps time interpolation anchored to ExoPlayer position + live vocal-band energy (300Hz-3.4kHz)
     var anchorAudioSec by remember(track.id) { mutableDoubleStateOf(currentTimeSec) }
@@ -222,6 +245,11 @@ fun LyricsModal(
 
     fun triggerSearch() {
         if (queryTitle.isBlank()) return
+        if (!isOnline) {
+            searchError = null
+            offlineNoticeNonce += 1
+            return
+        }
         scope.launch {
             isSearching = true
             searchError = null
@@ -987,6 +1015,41 @@ fun LyricsModal(
                             )
                         }
                     }
+                }
+            }
+
+            // Transient Liquid Glass Offline Notification Pill (only shown briefly when offline search is triggered)
+            androidx.compose.animation.AnimatedVisibility(
+                visible = offlineNoticeVisible,
+                enter = fadeIn(tween(180)) + slideInVertically { -it },
+                exit = fadeOut(tween(220)) + slideOutVertically { -it },
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .statusBarsPadding()
+                    .padding(top = 68.dp, start = 16.dp, end = 16.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier
+                        .widthIn(max = 420.dp)
+                        .liquidGlass(shape = CircleShape, elevated = true)
+                        .background(colors.modalBackground)
+                        .padding(horizontal = 16.dp, vertical = 11.dp)
+                        .testTag("lyrics_offline_notice_pill")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.WifiOff,
+                        contentDescription = null,
+                        tint = colors.accentAmber,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = s.offlineLyricsNotice,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = colors.textStrong
+                    )
                 }
             }
         }

@@ -6,6 +6,7 @@ import android.appwidget.AppWidgetProvider
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
@@ -17,6 +18,7 @@ import android.graphics.RadialGradient
 import android.graphics.RectF
 import android.graphics.Shader
 import android.net.Uri
+import android.os.Bundle
 import android.view.View
 import android.widget.RemoteViews
 import androidx.core.content.ContextCompat
@@ -39,6 +41,12 @@ class ToMusicWidgetProvider : AppWidgetProvider() {
         const val ACTION_WIDGET_PREV = "com.example.widget.PREV"
         const val ACTION_WIDGET_FAVORITE = "com.example.widget.FAVORITE"
 
+        private enum class WidgetLayoutMode {
+            COMPACT,
+            STACKED,
+            FULL
+        }
+
         fun updateAllWidgets(
             context: Context,
             title: String?,
@@ -55,19 +63,26 @@ class ToMusicWidgetProvider : AppWidgetProvider() {
             val density = context.resources.displayMetrics.density
             val targetArtPx = (72f * density).toInt().coerceIn(144, 288)
             val decodedArt = decodeSmallBitmap(context, coverFilePath, targetArtPx)
-            val roundedArt = decodedArt?.let {
+            val roundedArtLarge = decodedArt?.let {
                 createRoundedSquircleBitmap(it, targetArtPx, 18f * density)
+            }
+            val compactArtPx = (44f * density).toInt().coerceIn(96, 192)
+            val roundedArtCompact = decodedArt?.let {
+                createRoundedSquircleBitmap(it, compactArtPx, 12f * density)
             }
             val glowBitmap = decodedArt?.let { extractCoverGlowColor(it) }?.let { accent ->
                 createAmbientGlowBitmap(accent)
             }
 
             for (appWidgetId in ids) {
+                val options = manager.getAppWidgetOptions(appWidgetId)
                 val views = buildRemoteViews(
                     context = context,
+                    options = options,
                     title = title,
                     artist = artist,
-                    artBitmap = roundedArt,
+                    artLargeBitmap = roundedArtLarge,
+                    artCompactBitmap = roundedArtCompact,
                     glowBitmap = glowBitmap,
                     isPlaying = isPlaying,
                     isFavorite = isFavorite
@@ -76,16 +91,45 @@ class ToMusicWidgetProvider : AppWidgetProvider() {
             }
         }
 
+        private fun resolveWidgetDpSize(context: Context, options: Bundle): Pair<Int, Int> {
+            val isLandscape = context.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+            val minW = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 0)
+            val maxW = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH, 0)
+            val minH = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 0)
+            val maxH = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, 0)
+
+            val widthDp = if (isLandscape) (if (maxW > 0) maxW else minW) else minW
+            val heightDp = if (isLandscape) minH else (if (maxH > 0) maxH else minH)
+
+            return Pair(
+                if (widthDp > 0) widthDp else 190,
+                if (heightDp > 0) heightDp else 62
+            )
+        }
+
         private fun buildRemoteViews(
             context: Context,
+            options: Bundle,
             title: String?,
             artist: String?,
-            artBitmap: Bitmap?,
+            artLargeBitmap: Bitmap?,
+            artCompactBitmap: Bitmap?,
             glowBitmap: Bitmap?,
             isPlaying: Boolean,
             isFavorite: Boolean
         ): RemoteViews {
-            val views = RemoteViews(context.packageName, R.layout.widget_to_music)
+            val (widthDp, heightDp) = resolveWidgetDpSize(context, options)
+            val mode = when {
+                heightDp < 102 -> WidgetLayoutMode.COMPACT
+                widthDp < 285 -> WidgetLayoutMode.STACKED
+                else -> WidgetLayoutMode.FULL
+            }
+            val layoutId = when (mode) {
+                WidgetLayoutMode.COMPACT -> R.layout.widget_to_music_compact
+                WidgetLayoutMode.STACKED -> R.layout.widget_to_music_stacked
+                WidgetLayoutMode.FULL -> R.layout.widget_to_music
+            }
+            val views = RemoteViews(context.packageName, layoutId)
 
             views.setTextViewText(
                 R.id.widget_title,
@@ -103,11 +147,17 @@ class ToMusicWidgetProvider : AppWidgetProvider() {
                 views.setViewVisibility(R.id.widget_accent_glow, View.GONE)
             }
 
+            val artBitmap = if (mode == WidgetLayoutMode.FULL) artLargeBitmap else artCompactBitmap
+            val emptyArtPadDp = when (mode) {
+                WidgetLayoutMode.COMPACT -> 10
+                WidgetLayoutMode.STACKED -> 11
+                WidgetLayoutMode.FULL -> 18
+            }
             if (artBitmap != null) {
                 views.setImageViewBitmap(R.id.widget_artwork, artBitmap)
                 views.setViewPadding(R.id.widget_artwork, 0, 0, 0, 0)
             } else {
-                val padPx = (18 * context.resources.displayMetrics.density).toInt()
+                val padPx = (emptyArtPadDp * context.resources.displayMetrics.density).toInt()
                 views.setImageViewResource(R.id.widget_artwork, R.drawable.ic_notif_music)
                 views.setViewPadding(R.id.widget_artwork, padPx, padPx, padPx, padPx)
             }
@@ -125,10 +175,55 @@ class ToMusicWidgetProvider : AppWidgetProvider() {
                 "setColorFilter",
                 if (isFavorite) 0xFFFB7185.toInt() else 0xD8FFFFFF.toInt()
             )
-            views.setViewVisibility(
-                R.id.widget_btn_favorite,
-                if (title.isNullOrBlank()) View.INVISIBLE else View.VISIBLE
-            )
+
+            // Responsive button visibility so controls never clip at any width or height
+            val hasTrack = !title.isNullOrBlank()
+            when (mode) {
+                WidgetLayoutMode.COMPACT -> {
+                    views.setViewVisibility(
+                        R.id.widget_btn_favorite,
+                        if (hasTrack && widthDp >= 290) View.VISIBLE else View.GONE
+                    )
+                    views.setViewVisibility(
+                        R.id.widget_btn_prev,
+                        if (widthDp >= 240) View.VISIBLE else View.GONE
+                    )
+                    views.setViewVisibility(
+                        R.id.widget_btn_next,
+                        if (widthDp >= 152) View.VISIBLE else View.GONE
+                    )
+                }
+                WidgetLayoutMode.STACKED -> {
+                    views.setViewVisibility(
+                        R.id.widget_brand,
+                        if (widthDp >= 235) View.VISIBLE else View.GONE
+                    )
+                    views.setViewVisibility(
+                        R.id.widget_btn_favorite,
+                        if (hasTrack && widthDp >= 152) View.VISIBLE else View.GONE
+                    )
+                    views.setViewVisibility(
+                        R.id.widget_btn_prev,
+                        if (widthDp >= 150) View.VISIBLE else View.GONE
+                    )
+                    views.setViewVisibility(
+                        R.id.widget_btn_next,
+                        if (widthDp >= 115) View.VISIBLE else View.GONE
+                    )
+                }
+                WidgetLayoutMode.FULL -> {
+                    views.setViewVisibility(
+                        R.id.widget_brand,
+                        if (widthDp >= 310) View.VISIBLE else View.GONE
+                    )
+                    views.setViewVisibility(
+                        R.id.widget_btn_favorite,
+                        if (hasTrack) View.VISIBLE else View.INVISIBLE
+                    )
+                    views.setViewVisibility(R.id.widget_btn_prev, View.VISIBLE)
+                    views.setViewVisibility(R.id.widget_btn_next, View.VISIBLE)
+                }
+            }
 
             // Open app when tapping track info or artwork
             val openAppIntent = Intent(context, MainActivity::class.java).apply {
@@ -294,11 +389,25 @@ class ToMusicWidgetProvider : AppWidgetProvider() {
         }
     }
 
+    override fun onAppWidgetOptionsChanged(
+        context: Context,
+        appWidgetManager: AppWidgetManager,
+        appWidgetId: Int,
+        newOptions: Bundle
+    ) {
+        super.onAppWidgetOptionsChanged(context, appWidgetManager, appWidgetId, newOptions)
+        refreshWidgetsAsync(context)
+    }
+
     override fun onUpdate(
         context: Context,
         appWidgetManager: AppWidgetManager,
         appWidgetIds: IntArray
     ) {
+        refreshWidgetsAsync(context)
+    }
+
+    private fun refreshWidgetsAsync(context: Context) {
         val pendingResult = goAsync()
         val appContext = context.applicationContext
         CoroutineScope(Dispatchers.IO).launch {
