@@ -29,7 +29,6 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -67,6 +66,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -86,9 +86,10 @@ import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.Outline
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
@@ -99,11 +100,15 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.util.lerp
+import coil.imageLoader
+import coil.request.ImageRequest
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -128,6 +133,7 @@ import com.example.ui.components.RingtoneMakerModal
 import com.example.ui.components.SettingsModal
 import com.example.ui.components.TrackArtwork
 import com.example.ui.components.TrackListPanel
+import com.example.ui.components.resolveCoverModel
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.material3.ripple
 import com.example.ui.components.LocalAppHaptics
@@ -402,14 +408,28 @@ fun ToMusicApp(
         }
     }
 
+    val isSheetExpandedEnough by remember { derivedStateOf { expandProgress.value > 0.01f } }
     val isVisualizerVisible = isAppInForeground &&
         state.isPlaying &&
-        (state.isMobileSheetOpen || expandProgress.value > 0.01f || state.showLyricsModal || isTwoPaneLayout)
+        (state.isMobileSheetOpen || isSheetExpandedEnough || state.showLyricsModal || isTwoPaneLayout)
     LaunchedEffect(isVisualizerVisible) {
         AudioSpectrumHolder.isAnalysisEnabled = isVisualizerVisible
         if (!isVisualizerVisible) {
             AudioSpectrumHolder.clear()
         }
+    }
+
+    val preloadDensity = LocalDensity.current
+    LaunchedEffect(state.activeTrack?.coverFilePath, preloadDensity) {
+        val model = resolveCoverModel(state.activeTrack?.coverFilePath) ?: return@LaunchedEffect
+        val lgPx = with(preloadDensity) { ArtworkSize.LG.dp.roundToPx().coerceAtLeast(64) }
+        context.imageLoader.enqueue(
+            ImageRequest.Builder(context)
+                .data(model)
+                .size(lgPx, lgPx)
+                .allowHardware(true)
+                .build()
+        )
     }
 
     Scaffold(
@@ -436,7 +456,7 @@ fun ToMusicApp(
                 val next = (base - dy / dragSpanPx).coerceIn(0f, 1f)
                 isUserDraggingSheet = true
                 dragTargetProgress = next
-                scope.launch {
+                scope.launch(start = CoroutineStart.UNDISPATCHED) {
                     if (isUserDraggingSheet) {
                         expandProgress.snapTo(dragTargetProgress)
                     }
@@ -461,11 +481,11 @@ fun ToMusicApp(
                                 reduceMotion -> tween(150)
                                 !expand -> spring(
                                     dampingRatio = Spring.DampingRatioNoBouncy,
-                                    stiffness = 410f
+                                    stiffness = 460f
                                 )
-                                else -> spring(dampingRatio = 0.90f, stiffness = 360f)
+                                else -> spring(dampingRatio = 0.90f, stiffness = 430f)
                             },
-                            initialVelocity = (-velocityPx / dragSpanPx).coerceIn(-7f, 7f)
+                            initialVelocity = (-velocityPx / dragSpanPx).coerceIn(-8f, 8f)
                         )
                         expandProgress.snapTo(target)
                     } finally {
@@ -571,6 +591,11 @@ fun ToMusicApp(
                             scaleX = scale
                             scaleY = scale
                             alpha = (1f - 0.42f * p).coerceIn(0.35f, 1f)
+                            compositingStrategy = CompositingStrategy.Offscreen
+                        } else {
+                            scaleX = 1f
+                            scaleY = 1f
+                            alpha = 1f
                         }
                     }
                     .statusBarsPadding()
@@ -973,8 +998,7 @@ fun ToMusicApp(
                                         .align(Alignment.BottomCenter)
                                         .graphicsLayer {
                                             val p = expandProgress.value.coerceIn(0f, 1f)
-                                            alpha = (1f - p * 3.8f).coerceIn(0f, 1f)
-                                            translationY = -p * 18.dp.toPx()
+                                            alpha = (1f - p * 4.2f).coerceIn(0f, 1f)
                                         }
                                 )
                             }
@@ -992,16 +1016,14 @@ fun ToMusicApp(
                 }
             }
             if (showFullSheet && state.activeTrack != null) {
-                val sheetTopTint = if (colors.isDark) {
-                    Color.White.copy(alpha = 0.065f)
-                } else {
-                    Color.White.copy(alpha = 0.55f)
+                val sheetTopTint = remember(colors.isDark) {
+                    if (colors.isDark) Color.White.copy(alpha = 0.065f)
+                    else Color.White.copy(alpha = 0.55f)
                 }
                 val rimTop = colors.glassRimTop
                 val rimBottom = colors.glassRimBottom
-                val clipPath = remember { Path() }
 
-                // Expanding Liquid Glass Sheet container strictly clipping PlayerStage inside the growing capsule
+                // Expanding Liquid Glass Sheet container using hardware RenderNode outline clipping (120Hz GPU)
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -1041,20 +1063,9 @@ fun ToMusicApp(
                                 )
                             }
 
+                            this@drawWithContent.drawContent()
+
                             if (p < 0.995f) {
-                                clipPath.reset()
-                                clipPath.addRoundRect(
-                                    RoundRect(
-                                        left = left,
-                                        top = top,
-                                        right = right,
-                                        bottom = bottom,
-                                        cornerRadius = corner
-                                    )
-                                )
-                                clipPath(clipPath) {
-                                    this@drawWithContent.drawContent()
-                                }
                                 drawRoundRect(
                                     brush = Brush.verticalGradient(
                                         colors = listOf(
@@ -1069,64 +1080,76 @@ fun ToMusicApp(
                                     cornerRadius = corner,
                                     style = Stroke(width = 1.dp.toPx())
                                 )
-                            } else {
-                                this@drawWithContent.drawContent()
                             }
                         }
                 ) {
-                    PlayerStage(
-                        activeTrack = state.activeTrack,
-                        prevTrack = state.prevTrack,
-                        nextTrack = state.nextTrack,
-                        isPlaying = state.isPlaying,
-                        progressFlow = viewModel.playbackProgressFlow,
-                        volume = state.volume,
-                        shuffle = state.shuffle,
-                        repeatMode = state.repeatMode,
-                        sleepMinutesLeft = state.sleepMinutesLeft,
-                        eqPreset = state.eqPreset,
-                        playbackRate = state.playbackRate,
-                        fastScrubSpeed = state.fastScrubSpeed,
-                        holdScrubDirection = state.holdScrubDirection,
-                        upNextTracks = state.upNextTracks,
-                        manualQueueCount = state.manualQueueIds.size,
-                        neutralBackground = state.neutralBackground,
-                        onTogglePlay = viewModel::togglePlay,
-                        onNext = { viewModel.handlePlayNext(false) },
-                        onPrev = viewModel::handlePlayPrev,
-                        onStartFastForward = viewModel::startHoldFastForward,
-                        onStartRewind = viewModel::startHoldRewind,
-                        onStopHoldScrub = viewModel::stopHoldScrub,
-                        onSeek = viewModel::seekTo,
-                        onVolumeChange = viewModel::setVolume,
-                        onToggleShuffle = viewModel::toggleShuffle,
-                        onCycleRepeat = viewModel::cycleRepeatMode,
-                        onSetSleepTimer = viewModel::setSleepTimer,
-                        onSelectTrack = { viewModel.loadAndPlayTrack(it, true) },
-                        onClearManualQueue = viewModel::clearManualQueue,
-                        onJumpToActiveInList = viewModel::jumpToActive,
-                        onToggleFavorite = viewModel::toggleFavorite,
-                        onOpenLyrics = { viewModel.openLyricsModal(state.activeTrack?.id) },
-                        onOpenRingtoneMaker = { viewModel.openRingtoneModal(state.activeTrack?.id) },
-                        onOpenEqualizer = viewModel::openEqModal,
-                        onOpenEditTrack = { viewModel.openEditModal(state.activeTrack?.id) },
-                        isFullScreen = true,
-                        heroArtAlphaProvider = {
-                            val p = expandProgress.value.coerceIn(0f, 1f)
-                            if (miniArtRect != null && heroArtRect != null) {
-                                if (p >= 0.992f) 1f else 0f
-                            } else {
-                                ((p - 0.25f) / 0.55f).coerceIn(0f, 1f)
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer {
+                                val p = expandProgress.value.coerceIn(0f, 1f)
+                                if (p < 0.995f) {
+                                    clip = true
+                                    shape = SheetMorphShape(p, miniBarRect)
+                                } else {
+                                    clip = false
+                                }
                             }
-                        },
-                        contentRevealProvider = { expandProgress.value.coerceIn(0f, 1f) },
-                        onHeroArtPositioned = { rect ->
-                            heroArtRect = rect.translate(-rootTopLeft)
-                        },
-                        onCloseMobileSheet = { viewModel.setMobileSheetOpen(false) },
-                        collapseNestedScroll = collapseNestedScroll,
-                        modifier = Modifier.fillMaxSize()
-                    )
+                    ) {
+                        PlayerStage(
+                            activeTrack = state.activeTrack,
+                            prevTrack = state.prevTrack,
+                            nextTrack = state.nextTrack,
+                            isPlaying = state.isPlaying,
+                            progressFlow = viewModel.playbackProgressFlow,
+                            volume = state.volume,
+                            shuffle = state.shuffle,
+                            repeatMode = state.repeatMode,
+                            sleepMinutesLeft = state.sleepMinutesLeft,
+                            eqPreset = state.eqPreset,
+                            playbackRate = state.playbackRate,
+                            fastScrubSpeed = state.fastScrubSpeed,
+                            holdScrubDirection = state.holdScrubDirection,
+                            upNextTracks = state.upNextTracks,
+                            manualQueueCount = state.manualQueueIds.size,
+                            neutralBackground = state.neutralBackground,
+                            onTogglePlay = viewModel::togglePlay,
+                            onNext = { viewModel.handlePlayNext(false) },
+                            onPrev = viewModel::handlePlayPrev,
+                            onStartFastForward = viewModel::startHoldFastForward,
+                            onStartRewind = viewModel::startHoldRewind,
+                            onStopHoldScrub = viewModel::stopHoldScrub,
+                            onSeek = viewModel::seekTo,
+                            onVolumeChange = viewModel::setVolume,
+                            onToggleShuffle = viewModel::toggleShuffle,
+                            onCycleRepeat = viewModel::cycleRepeatMode,
+                            onSetSleepTimer = viewModel::setSleepTimer,
+                            onSelectTrack = { viewModel.loadAndPlayTrack(it, true) },
+                            onClearManualQueue = viewModel::clearManualQueue,
+                            onJumpToActiveInList = viewModel::jumpToActive,
+                            onToggleFavorite = viewModel::toggleFavorite,
+                            onOpenLyrics = { viewModel.openLyricsModal(state.activeTrack?.id) },
+                            onOpenRingtoneMaker = { viewModel.openRingtoneModal(state.activeTrack?.id) },
+                            onOpenEqualizer = viewModel::openEqModal,
+                            onOpenEditTrack = { viewModel.openEditModal(state.activeTrack?.id) },
+                            isFullScreen = true,
+                            heroArtAlphaProvider = {
+                                val p = expandProgress.value.coerceIn(0f, 1f)
+                                if (miniArtRect != null && heroArtRect != null) {
+                                    if (p >= 0.992f) 1f else 0f
+                                } else {
+                                    ((p - 0.25f) / 0.55f).coerceIn(0f, 1f)
+                                }
+                            },
+                            contentRevealProvider = { expandProgress.value.coerceIn(0f, 1f) },
+                            onHeroArtPositioned = { rect ->
+                                heroArtRect = rect.translate(-rootTopLeft)
+                            },
+                            onCloseMobileSheet = { viewModel.setMobileSheetOpen(false) },
+                            collapseNestedScroll = collapseNestedScroll,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
                 }
 
                 // Shared floating TrackArtwork flying 1:1 between MiniPlayer and Hero Artwork stage
@@ -1134,7 +1157,7 @@ fun ToMusicApp(
                 val startArt = miniArtRect
                 val endArt = heroArtRect
                 if (isSharedArtFlightActive && activeTrack != null && startArt != null && endArt != null && endArt.width > 1f) {
-                    val endVisualScale = if (state.isPlaying) 1f else 0.92f
+                    val endVisualScale = if (state.isPlaying) 1f else 0.93f
                     val targetArtW = endArt.width * endVisualScale
                     val targetArtH = endArt.height * endVisualScale
 
@@ -1271,6 +1294,43 @@ fun ToMusicApp(
             track = modalTrack,
             onSave = viewModel::saveTrackDetails,
             onClose = viewModel::closeEditModal
+        )
+    }
+}
+
+@Immutable
+private data class SheetMorphShape(
+    val progress: Float,
+    val startRect: Rect?
+) : Shape {
+    override fun createOutline(
+        size: Size,
+        layoutDirection: LayoutDirection,
+        density: Density
+    ): Outline {
+        val p = progress.coerceIn(0f, 1f)
+        val fallback = with(density) {
+            Rect(
+                left = 14.dp.toPx(),
+                top = size.height - 96.dp.toPx(),
+                right = size.width - 14.dp.toPx(),
+                bottom = size.height - 20.dp.toPx()
+            )
+        }
+        val start = startRect ?: fallback
+        val left = lerp(start.left, 0f, p)
+        val top = lerp(start.top, 0f, p)
+        val right = lerp(start.right, size.width, p).coerceAtLeast(left + 1f)
+        val bottom = lerp(start.bottom, size.height, p).coerceAtLeast(top + 1f)
+        val rPx = with(density) { (28.dp.toPx() * (1f - p)).coerceAtLeast(0f) }
+        return Outline.Rounded(
+            RoundRect(
+                left = left,
+                top = top,
+                right = right,
+                bottom = bottom,
+                cornerRadius = CornerRadius(rPx, rPx)
+            )
         )
     }
 }

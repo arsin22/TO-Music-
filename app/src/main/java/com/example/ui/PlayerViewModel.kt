@@ -31,9 +31,11 @@ import com.example.data.repository.MusicRepository
 import com.example.ui.theme.resolveIsPersian
 import com.example.widget.ToMusicWidgetProvider
 import com.google.common.util.concurrent.ListenableFuture
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -116,6 +118,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     private val pendingControllerActions = mutableListOf<(MediaController) -> Unit>()
     private var isConnectingController: Boolean = false
 
+    private val persistScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var noticeJob: Job? = null
     private var sleepJob: Job? = null
     private var positionPollingJob: Job? = null
@@ -126,6 +129,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     private var lastMediaSyncElapsedMs: Long = 0L
     @Volatile
     private var seekPollingHoldUntilMs: Long = 0L
+    @Volatile
+    private var lastCheckpointSaveElapsedMs: Long = 0L
     private var holdWasPlaying: Boolean = false
     private var holdOriginalRate: Float = 1f
 
@@ -429,6 +434,11 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 _reduceMotion.value = appearance.reduceMotion
                 _neutralBackground.value = appearance.neutralBackground
 
+                val resume = preferences.playbackResumeFlow.first()
+                _shuffle.value = resume.shuffle
+                _repeatMode.value = resume.repeatMode
+                _manualQueueIds.value = resume.manualQueueIds
+
                 val hasPerm = repository.hasAudioPermission()
                 _hasAudioPermission.value = hasPerm
                 if (hasPerm) {
@@ -436,28 +446,49 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 }
 
                 val loaded = repository.bootstrapIfNeeded(isFaNow())
-                if (loaded.isNotEmpty() && _activeTrackId.value == null) {
-                    val recentTrack = loaded
-                        .sortedByDescending { it.lastPlayedAt ?: 0L }
-                        .firstOrNull() ?: loaded.first()
-                    _activeTrackId.value = recentTrack.id
-                    _playbackProgress.value = PlaybackProgress(0.0, recentTrack.durationSec)
+                val liveController = mediaController
+                val hasLiveMediaItem = liveController != null &&
+                    liveController.isConnected &&
+                    liveController.currentMediaItem != null
+
+                if (loaded.isNotEmpty() && !hasLiveMediaItem) {
+                    val savedTrack = resume.lastTrackId?.let { id -> loaded.firstOrNull { it.id == id } }
+                    val candidate = savedTrack
+                        ?: loaded.sortedByDescending { it.lastPlayedAt ?: 0L }.firstOrNull()
+                        ?: loaded.first()
+                    val rawPosSec = if (savedTrack != null) resume.lastPositionMs / 1000.0 else 0.0
+                    val maxSec = if (candidate.durationSec > 1.0) {
+                        (candidate.durationSec - 0.5).coerceAtLeast(0.0)
+                    } else {
+                        candidate.durationSec.coerceAtLeast(0.0)
+                    }
+                    val restoredSec = if (candidate.durationSec > 0.0) {
+                        rawPosSec.coerceIn(0.0, maxSec)
+                    } else {
+                        rawPosSec.coerceAtLeast(0.0)
+                    }
+
+                    _activeTrackId.value = candidate.id
+                    _playbackProgress.value = PlaybackProgress(restoredSec, candidate.durationSec)
+                    if (savedTrack == null) {
+                        persistCheckpoint(candidate.id, (restoredSec * 1000.0).toLong())
+                    }
                     if (PlaybackService.latestSnapshot == null) {
                         PlaybackService.latestSnapshot = PlaybackService.WidgetSnapshot(
-                            trackId = recentTrack.id,
-                            title = recentTrack.title,
-                            artist = recentTrack.artist,
-                            coverFilePath = recentTrack.coverFilePath,
+                            trackId = candidate.id,
+                            title = candidate.title,
+                            artist = candidate.artist,
+                            coverFilePath = candidate.coverFilePath,
                             isPlaying = false,
-                            isFavorite = recentTrack.isFavorite
+                            isFavorite = candidate.isFavorite
                         )
                         ToMusicWidgetProvider.updateAllWidgets(
                             context = getApplication(),
-                            title = recentTrack.title,
-                            artist = recentTrack.artist,
-                            coverFilePath = recentTrack.coverFilePath,
+                            title = candidate.title,
+                            artist = candidate.artist,
+                            coverFilePath = candidate.coverFilePath,
                             isPlaying = false,
-                            isFavorite = recentTrack.isFavorite
+                            isFavorite = candidate.isFavorite
                         )
                     }
                 }
@@ -647,7 +678,20 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 controller.addListener(object : Player.Listener {
                     override fun onIsPlayingChanged(isPlaying: Boolean) {
                         _isPlaying.value = isPlaying
-                        if (isPlaying) startPositionPolling() else if (!controller.playWhenReady) stopPositionPolling()
+                        if (isPlaying) {
+                            startPositionPolling()
+                        } else {
+                            if (!controller.playWhenReady) stopPositionPolling()
+                            val trackId = controller.currentMediaItem?.mediaId?.takeIf { it.isNotEmpty() }
+                                ?: _activeTrackId.value
+                            val posMs = controller.currentPosition.coerceAtLeast(0L)
+                            if (trackId != null && controller.currentMediaItem != null) {
+                                _playbackProgress.value = _playbackProgress.value.copy(
+                                    currentTimeSec = posMs / 1000.0
+                                )
+                                persistCheckpoint(trackId, posMs)
+                            }
+                        }
                     }
 
                     override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
@@ -708,8 +752,13 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     private fun syncControllerState(controller: MediaController) {
-        val activeNow = controller.isPlaying || (controller.playWhenReady && controller.playbackState == Player.STATE_READY)
+        val hasItem = controller.currentMediaItem != null
+        val activeNow = hasItem && (controller.isPlaying || (controller.playWhenReady && controller.playbackState == Player.STATE_READY))
         _isPlaying.value = activeNow
+        if (!hasItem) {
+            // Service restarted cleanly with no active item yet: keep restored track and timestamp intact
+            return
+        }
         controller.currentMediaItem?.mediaId?.takeIf { it.isNotEmpty() }?.let {
             _activeTrackId.value = it
         }
@@ -737,7 +786,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 val activelyPlaying = controller != null && controller.isConnected &&
                     (controller.isPlaying || (controller.playWhenReady && controller.playbackState == Player.STATE_READY))
                 if (activelyPlaying && nowMs >= seekPollingHoldUntilMs) {
-                    val pos = (controller!!.currentPosition / 1000.0).coerceAtLeast(0.0)
+                    val rawPosMs = controller!!.currentPosition.coerceAtLeast(0L)
+                    val pos = rawPosMs / 1000.0
                     val dur = controller.duration
                     val durSec = if (dur > 0 && dur != androidx.media3.common.C.TIME_UNSET) {
                         dur / 1000.0
@@ -747,6 +797,12 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                     _playbackProgress.value = PlaybackProgress(pos, durSec)
                     if (!_isPlaying.value) {
                         _isPlaying.value = true
+                    }
+                    if (nowMs - lastCheckpointSaveElapsedMs >= 3000L) {
+                        lastCheckpointSaveElapsedMs = nowMs
+                        val trackId = controller.currentMediaItem?.mediaId?.takeIf { it.isNotEmpty() }
+                            ?: _activeTrackId.value
+                        persistCheckpoint(trackId, rawPosMs)
                     }
                 }
                 val fastPoll = _showLyricsModal.value || _isMobileSheetOpen.value
@@ -760,6 +816,21 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         positionPollingJob = null
     }
 
+    private fun persistCheckpoint(trackId: String?, positionMs: Long) {
+        if (trackId.isNullOrBlank()) return
+        val safePos = positionMs.coerceAtLeast(0L)
+        lastCheckpointSaveElapsedMs = SystemClock.elapsedRealtime()
+        persistScope.launch {
+            preferences.savePlaybackCheckpoint(trackId, safePos)
+        }
+    }
+
+    private fun persistManualQueue(ids: List<String>) {
+        persistScope.launch {
+            preferences.saveManualQueue(ids)
+        }
+    }
+
     fun showNotice(message: String) {
         _statusNotice.value = message
         noticeJob?.cancel()
@@ -769,7 +840,11 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun loadAndPlayTrack(track: TrackEntity, shouldPlay: Boolean) {
+    fun loadAndPlayTrack(
+        track: TrackEntity,
+        shouldPlay: Boolean,
+        initialPositionMs: Long = 0L
+    ) {
         val isUriPath = track.audioFilePath.startsWith("content://") || track.audioFilePath.startsWith("file://")
         val mediaUri: Uri = if (isUriPath) {
             val parsed = Uri.parse(track.audioFilePath)
@@ -796,8 +871,16 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             Uri.fromFile(file)
         }
 
+        val maxPosMs = ((track.durationSec * 1000.0).toLong() - 500L).coerceAtLeast(0L)
+        val safeStartMs = if (maxPosMs > 1000L) {
+            initialPositionMs.coerceIn(0L, maxPosMs)
+        } else {
+            initialPositionMs.coerceAtLeast(0L)
+        }
+
         _activeTrackId.value = track.id
-        _playbackProgress.value = PlaybackProgress(0.0, track.durationSec)
+        _playbackProgress.value = PlaybackProgress(safeStartMs / 1000.0, track.durationSec)
+        persistCheckpoint(track.id, safeStartMs)
 
         val artworkUri: Uri? = track.coverFilePath?.let { path ->
             when {
@@ -820,7 +903,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             .build()
 
         withConnectedController { controller ->
-            controller.setMediaItem(item)
+            controller.setMediaItem(item, safeStartMs)
             controller.volume = _volume.value
             controller.setPlaybackSpeed(_playbackRate.value)
             controller.prepare()
@@ -851,22 +934,29 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             return
         }
 
+        val resumeMs = (_playbackProgress.value.currentTimeSec * 1000.0).toLong().coerceAtLeast(0L)
         val existing = mediaController
         if (existing == null || !existing.isConnected) {
-            loadAndPlayTrack(active, true)
+            loadAndPlayTrack(active, true, initialPositionMs = resumeMs)
             return
         }
 
-        if (existing.currentMediaItem == null || existing.currentMediaItem?.mediaId != active.id) {
-            loadAndPlayTrack(active, true)
+        if (existing.currentMediaItem == null ||
+            existing.currentMediaItem?.mediaId != active.id ||
+            existing.playbackState == Player.STATE_IDLE
+        ) {
+            loadAndPlayTrack(active, true, initialPositionMs = resumeMs)
             return
         }
 
         val shouldPause = existing.isPlaying || existing.playWhenReady || _isPlaying.value
         if (shouldPause) {
+            val pausePosMs = existing.currentPosition.coerceAtLeast(0L)
             existing.pause()
             _isPlaying.value = false
+            _playbackProgress.value = _playbackProgress.value.copy(currentTimeSec = pausePosMs / 1000.0)
             stopPositionPolling()
+            persistCheckpoint(active.id, pausePosMs)
         } else {
             existing.play()
             _isPlaying.value = true
@@ -877,8 +967,10 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     fun pauseForPreview() {
         val controller = mediaController ?: return
         if (controller.isPlaying) {
+            val posMs = controller.currentPosition.coerceAtLeast(0L)
             controller.pause()
             _isPlaying.value = false
+            persistCheckpoint(_activeTrackId.value, posMs)
         }
     }
 
@@ -891,13 +983,16 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             controller.play()
             _isPlaying.value = true
             _playbackProgress.value = _playbackProgress.value.copy(currentTimeSec = 0.0)
+            persistCheckpoint(_activeTrackId.value, 0L)
             return
         }
 
         val queue = _manualQueueIds.value
         if (queue.isNotEmpty()) {
             val nextId = queue.first()
-            _manualQueueIds.value = queue.drop(1)
+            val remaining = queue.drop(1)
+            _manualQueueIds.value = remaining
+            persistManualQueue(remaining)
             val queuedTrack = state.allTracks.firstOrNull { it.id == nextId }
             if (queuedTrack != null) {
                 loadAndPlayTrack(queuedTrack, true)
@@ -954,6 +1049,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         seekPollingHoldUntilMs = SystemClock.elapsedRealtime() + 650L
         _playbackProgress.value = _playbackProgress.value.copy(currentTimeSec = clampedSec)
         mediaController?.seekTo(clampedMs)
+        persistCheckpoint(_activeTrackId.value, clampedMs)
     }
 
     fun setFastScrubSpeed(speed: Float) {
@@ -972,7 +1068,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         val active = uiState.value.activeTrack ?: return
         val controller = mediaController
         if (controller == null || !controller.isConnected) {
-            loadAndPlayTrack(active, false)
+            val resumeMs = (_playbackProgress.value.currentTimeSec * 1000.0).toLong().coerceAtLeast(0L)
+            loadAndPlayTrack(active, false, initialPositionMs = resumeMs)
             return
         }
         if (_holdScrubDirection.value == 0) {
@@ -1010,7 +1107,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         val active = uiState.value.activeTrack ?: return
         val controller = mediaController
         if (controller == null || !controller.isConnected) {
-            loadAndPlayTrack(active, false)
+            val resumeMs = (_playbackProgress.value.currentTimeSec * 1000.0).toLong().coerceAtLeast(0L)
+            loadAndPlayTrack(active, false, initialPositionMs = resumeMs)
             return
         }
         if (_holdScrubDirection.value == 0) {
@@ -1067,6 +1165,9 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 val targetMs = (_playbackProgress.value.currentTimeSec * 1000.0).toLong().coerceAtLeast(0L)
                 seekPollingHoldUntilMs = SystemClock.elapsedRealtime() + 500L
                 controller.seekTo(targetMs)
+                persistCheckpoint(_activeTrackId.value, targetMs)
+            } else {
+                persistCheckpoint(_activeTrackId.value, controller.currentPosition.coerceAtLeast(0L))
             }
             controller.setPlaybackSpeed(holdOriginalRate)
             if (!holdWasPlaying) {
@@ -1090,14 +1191,22 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun toggleShuffle() {
-        _shuffle.value = !_shuffle.value
+        val next = !_shuffle.value
+        _shuffle.value = next
+        persistScope.launch {
+            preferences.saveShuffle(next)
+        }
     }
 
     fun cycleRepeatMode() {
-        _repeatMode.value = when (_repeatMode.value) {
+        val next = when (_repeatMode.value) {
             RepeatMode.ALL -> RepeatMode.ONE
             RepeatMode.ONE -> RepeatMode.OFF
             RepeatMode.OFF -> RepeatMode.ALL
+        }
+        _repeatMode.value = next
+        persistScope.launch {
+            preferences.saveRepeatMode(next)
         }
     }
 
@@ -1215,7 +1324,9 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 val remaining = currentAll.filter { it.id !in idSet }
                 repository.deleteTracks(idsToDelete)
 
-                _manualQueueIds.value = _manualQueueIds.value.filter { it !in idSet }
+                val remainingQueue = _manualQueueIds.value.filter { it !in idSet }
+                _manualQueueIds.value = remainingQueue
+                persistManualQueue(remainingQueue)
                 _selectedIds.value = emptySet()
                 _isSelectionMode.value = false
 
@@ -1229,6 +1340,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                         loadAndPlayTrack(remaining.first(), false)
                     } else {
                         _activeTrackId.value = null
+                        persistScope.launch { preferences.savePlaybackCheckpoint(null, 0L) }
                     }
                 }
                 showNotice(
@@ -1246,7 +1358,9 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         val isFa = isFaNow()
         val existing = _manualQueueIds.value.toSet()
         val added = ids.filter { it !in existing && it != _activeTrackId.value }
-        _manualQueueIds.value = _manualQueueIds.value + added
+        val updated = _manualQueueIds.value + added
+        _manualQueueIds.value = updated
+        persistManualQueue(updated)
         _isSelectionMode.value = false
         _selectedIds.value = emptySet()
         showNotice(
@@ -1261,7 +1375,9 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             showNotice(if (isFa) "این آهنگ هم‌اکنون در حال پخش است." else "This song is already playing.")
             return
         }
-        _manualQueueIds.value = listOf(id) + _manualQueueIds.value.filter { it != id }
+        val updated = listOf(id) + _manualQueueIds.value.filter { it != id }
+        _manualQueueIds.value = updated
+        persistManualQueue(updated)
         showNotice(if (isFa) "به‌عنوان آهنگ بعدی در صف قرار گرفت." else "Queued to play next.")
     }
 
@@ -1275,19 +1391,24 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             showNotice(if (isFa) "این آهنگ از قبل در صف پخش وجود دارد." else "This song is already in the queue.")
             return
         }
-        _manualQueueIds.value = _manualQueueIds.value + id
+        val updated = _manualQueueIds.value + id
+        _manualQueueIds.value = updated
+        persistManualQueue(updated)
         showNotice(if (isFa) "به انتهای صف پخش اضافه شد." else "Added to playback queue.")
     }
 
     fun clearManualQueue() {
         _manualQueueIds.value = emptyList()
+        persistManualQueue(emptyList())
         showNotice(if (isFaNow()) "صف پخش انتخابی پاک شد." else "Custom queue cleared.")
     }
 
     fun playCollection(collectionTracks: List<TrackEntity>) {
         if (collectionTracks.isEmpty()) return
         val first = collectionTracks.first()
-        _manualQueueIds.value = collectionTracks.drop(1).map { it.id }
+        val remainingIds = collectionTracks.drop(1).map { it.id }
+        _manualQueueIds.value = remainingIds
+        persistManualQueue(remainingIds)
         loadAndPlayTrack(first, true)
         showNotice(
             if (isFaNow()) "پخش ${collectionTracks.size} آهنگ آغاز شد."
@@ -1573,6 +1694,18 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     override fun onCleared() {
+        val activeId = _activeTrackId.value
+        val controller = mediaController
+        val posMs = if (controller != null && controller.isConnected && controller.currentMediaItem != null) {
+            controller.currentPosition.coerceAtLeast(0L)
+        } else {
+            (_playbackProgress.value.currentTimeSec * 1000.0).toLong().coerceAtLeast(0L)
+        }
+        if (activeId != null) {
+            persistScope.launch {
+                preferences.savePlaybackCheckpoint(activeId, posMs)
+            }
+        }
         PlaybackService.onManualQueueUpdated = null
         PlaybackService.onServiceClosedPlayback = null
         stopPositionPolling()

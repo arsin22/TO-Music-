@@ -165,6 +165,8 @@ import com.example.ui.PlaybackProgress
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.LocalAppColors
 import com.example.ui.theme.LocalStrings
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
@@ -275,6 +277,9 @@ fun PlayerStage(
     var showSleepMenu by remember { mutableStateOf(false) }
     var showCustomSleepDialog by remember { mutableStateOf(false) }
     val queueProgress = remember { Animatable(0f) }
+    var queueAnimJob by remember { mutableStateOf<Job?>(null) }
+    var isQueueDragActive by remember { mutableStateOf(false) }
+    var queueDragTarget by remember { mutableFloatStateOf(0f) }
 
     DisposableEffect(Unit) {
         onDispose {
@@ -284,20 +289,30 @@ fun PlayerStage(
 
     LaunchedEffect(upNextTracks.isEmpty()) {
         if (upNextTracks.isEmpty() && queueProgress.value > 0f) {
+            queueAnimJob?.cancel()
+            queueAnimJob = null
+            isQueueDragActive = false
+            queueDragTarget = 0f
             queueProgress.snapTo(0f)
         }
     }
 
     val isQueueMostlyOpen by remember { derivedStateOf { queueProgress.value > 0.35f } }
+    val isQueueSettledOpen by remember {
+        derivedStateOf { !isQueueDragActive && queueProgress.value >= 0.995f }
+    }
     BackHandler(enabled = isFullScreen && isQueueMostlyOpen) {
-        scope.launch {
+        queueAnimJob?.cancel()
+        queueDragTarget = 0f
+        queueAnimJob = scope.launch {
             queueProgress.animateTo(
                 targetValue = 0f,
                 animationSpec = if (reduceMotion) tween(160) else spring(
                     dampingRatio = 0.86f,
-                    stiffness = 340f
+                    stiffness = 380f
                 )
             )
+            queueProgress.snapTo(0f)
         }
     }
 
@@ -382,37 +397,53 @@ fun PlayerStage(
             }
         }
 
+        val snapQueueByDelta: (Float) -> Unit = { deltaY ->
+            queueAnimJob?.cancel()
+            queueAnimJob = null
+            val base = if (isQueueDragActive) queueDragTarget else queueProgress.value
+            val next = (base - deltaY / queueTravelPx).coerceIn(0f, 1f)
+            isQueueDragActive = true
+            queueDragTarget = next
+            scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                if (isQueueDragActive) {
+                    queueProgress.snapTo(queueDragTarget)
+                }
+            }
+        }
+        val animateQueueTo: (Boolean, Float) -> Unit = { open, velocityY ->
+            isQueueDragActive = false
+            val target = if (open) 1f else 0f
+            queueDragTarget = target
+            queueAnimJob?.cancel()
+            queueAnimJob = scope.launch {
+                queueProgress.animateTo(
+                    targetValue = target,
+                    animationSpec = if (reduceMotion) tween(170) else spring(
+                        dampingRatio = 0.88f,
+                        stiffness = 400f
+                    ),
+                    initialVelocity = (-velocityY / queueTravelPx).coerceIn(-8f, 8f)
+                )
+                queueProgress.snapTo(target)
+            }
+        }
+
         val expandQueue: () -> Unit = {
             haptics.tap()
-            scope.launch {
-                queueProgress.animateTo(
-                    targetValue = 1f,
-                    animationSpec = if (reduceMotion) tween(180) else spring(
-                        dampingRatio = 0.86f,
-                        stiffness = 350f
-                    )
-                )
-            }
+            animateQueueTo(true, 0f)
         }
         val collapseQueue: () -> Unit = {
             haptics.tap()
-            scope.launch {
-                queueProgress.animateTo(
-                    targetValue = 0f,
-                    animationSpec = if (reduceMotion) tween(180) else spring(
-                        dampingRatio = 0.88f,
-                        stiffness = 360f
-                    )
-                )
-            }
+            animateQueueTo(false, 0f)
         }
 
         val queueCollapseNestedScroll = remember(queueTravelPx, reduceMotion) {
             object : NestedScrollConnection {
                 override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-                    if (source == NestedScrollSource.UserInput && queueProgress.value < 0.999f) {
-                        val next = (queueProgress.value - available.y / queueTravelPx).coerceIn(0f, 1f)
-                        scope.launch { queueProgress.snapTo(next) }
+                    if (source == NestedScrollSource.UserInput &&
+                        (queueProgress.value < 0.999f || isQueueDragActive)
+                    ) {
+                        snapQueueByDelta(available.y)
                         return Offset(0f, available.y)
                     }
                     return Offset.Zero
@@ -424,31 +455,22 @@ fun PlayerStage(
                     source: NestedScrollSource
                 ): Offset {
                     if (source == NestedScrollSource.UserInput && available.y > 0f) {
-                        val next = (queueProgress.value - available.y / queueTravelPx).coerceIn(0f, 1f)
-                        scope.launch { queueProgress.snapTo(next) }
+                        snapQueueByDelta(available.y)
                         return Offset(0f, available.y)
                     }
                     return Offset.Zero
                 }
 
                 override suspend fun onPreFling(available: Velocity): Velocity {
-                    if (queueProgress.value < 0.999f) {
+                    if (queueProgress.value < 0.999f || isQueueDragActive) {
+                        val currentQ = if (isQueueDragActive) queueDragTarget else queueProgress.value
                         val stayOpen = when {
                             available.y > 420f -> false
                             available.y < -420f -> true
-                            else -> queueProgress.value > 0.68f
+                            else -> currentQ > 0.68f
                         }
                         haptics.tick()
-                        scope.launch {
-                            queueProgress.animateTo(
-                                targetValue = if (stayOpen) 1f else 0f,
-                                animationSpec = if (reduceMotion) tween(160) else spring(
-                                    dampingRatio = 0.86f,
-                                    stiffness = 340f
-                                ),
-                                initialVelocity = -available.y / queueTravelPx
-                            )
-                        }
+                        animateQueueTo(stayOpen, available.y)
                         return available
                     }
                     return Velocity.Zero
@@ -466,9 +488,8 @@ fun PlayerStage(
             object : NestedScrollConnection {
                 override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
                     if (!isFullScreen || source != NestedScrollSource.UserInput) return Offset.Zero
-                    if (queueProgress.value > 0.001f && upNextTracks.isNotEmpty()) {
-                        val next = (queueProgress.value - available.y / queueTravelPx).coerceIn(0f, 1f)
-                        scope.launch { queueProgress.snapTo(next) }
+                    if ((queueProgress.value > 0.001f || isQueueDragActive) && upNextTracks.isNotEmpty()) {
+                        snapQueueByDelta(available.y)
                         return Offset(0f, available.y)
                     }
                     if (queueProgress.value <= 0.001f) {
@@ -485,11 +506,10 @@ fun PlayerStage(
                 ): Offset {
                     if (!isFullScreen || source != NestedScrollSource.UserInput) return Offset.Zero
                     if (available.y < 0f && upNextTracks.isNotEmpty()) {
-                        val next = (queueProgress.value - available.y / queueTravelPx).coerceIn(0f, 1f)
-                        scope.launch { queueProgress.snapTo(next) }
+                        snapQueueByDelta(available.y)
                         return Offset(0f, available.y)
                     }
-                    if (available.y > 0f && queueProgress.value <= 0.001f) {
+                    if (available.y > 0f && queueProgress.value <= 0.001f && !isQueueDragActive) {
                         return collapseNestedScroll?.onPostScroll(consumed, available, source) ?: Offset.Zero
                     }
                     return Offset.Zero
@@ -497,23 +517,15 @@ fun PlayerStage(
 
                 override suspend fun onPreFling(available: Velocity): Velocity {
                     if (!isFullScreen) return Velocity.Zero
-                    if (queueProgress.value > 0.001f && queueProgress.value < 0.999f) {
+                    if (isQueueDragActive || (queueProgress.value > 0.001f && queueProgress.value < 0.999f)) {
+                        val currentQ = if (isQueueDragActive) queueDragTarget else queueProgress.value
                         val open = when {
                             available.y < -320f -> true
                             available.y > 320f -> false
-                            else -> queueProgress.value > 0.22f
+                            else -> currentQ > 0.22f
                         }
                         haptics.tick()
-                        scope.launch {
-                            queueProgress.animateTo(
-                                targetValue = if (open) 1f else 0f,
-                                animationSpec = if (reduceMotion) tween(170) else spring(
-                                    dampingRatio = 0.86f,
-                                    stiffness = 350f
-                                ),
-                                initialVelocity = -available.y / queueTravelPx
-                            )
-                        }
+                        animateQueueTo(open, available.y)
                         return available
                     }
                     if (queueProgress.value <= 0.001f) {
@@ -523,7 +535,11 @@ fun PlayerStage(
                 }
 
                 override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
-                    if (isFullScreen && queueProgress.value <= 0.001f) {
+                    if (isQueueDragActive) {
+                        val open = queueDragTarget > 0.22f
+                        animateQueueTo(open, available.y)
+                    }
+                    if (isFullScreen && queueProgress.value <= 0.001f && !isQueueDragActive) {
                         return collapseNestedScroll?.onPostFling(consumed, available) ?: Velocity.Zero
                     }
                     return Velocity.Zero
@@ -537,17 +553,14 @@ fun PlayerStage(
             if (!isFullScreen) return@rememberDraggableState
             if (directDragMode == 0) {
                 directDragMode = when {
-                    queueProgress.value > 0.001f -> 1
+                    queueProgress.value > 0.001f || isQueueDragActive -> 1
                     delta < -1.2f && upNextTracks.isNotEmpty() -> 1
                     delta > 1.2f && collapseNestedScroll != null -> -1
                     else -> 0
                 }
             }
             when (directDragMode) {
-                1 -> {
-                    val next = (queueProgress.value - delta / queueTravelPx).coerceIn(0f, 1f)
-                    scope.launch { queueProgress.snapTo(next) }
-                }
+                1 -> snapQueueByDelta(delta)
                 -1 -> {
                     val available = Offset(0f, delta)
                     val pre = collapseNestedScroll?.onPreScroll(
@@ -566,6 +579,13 @@ fun PlayerStage(
             }
         }
 
+        LaunchedEffect(scrollState.isScrollInProgress) {
+            if (!scrollState.isScrollInProgress && isQueueDragActive && directDragMode == 0) {
+                val open = queueDragTarget > 0.22f
+                animateQueueTo(open, 0f)
+            }
+        }
+
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -576,31 +596,29 @@ fun PlayerStage(
                             .draggable(
                                 state = directDraggableState,
                                 orientation = Orientation.Vertical,
-                                enabled = !isQueueMostlyOpen && scrollState.maxValue == 0,
+                                enabled = !isQueueSettledOpen && scrollState.maxValue == 0,
                                 onDragStarted = {
+                                    queueAnimJob?.cancel()
+                                    queueAnimJob = null
                                     directDragMode = if (queueProgress.value > 0.001f) 1 else 0
+                                    if (directDragMode == 1) {
+                                        isQueueDragActive = true
+                                        queueDragTarget = queueProgress.value
+                                    }
                                 },
                                 onDragStopped = { velocity ->
                                     val mode = directDragMode
                                     directDragMode = 0
                                     when (mode) {
                                         1 -> {
+                                            val currentQ = if (isQueueDragActive) queueDragTarget else queueProgress.value
                                             val open = when {
                                                 velocity < -320f -> true
                                                 velocity > 320f -> false
-                                                else -> queueProgress.value > 0.22f
+                                                else -> currentQ > 0.22f
                                             }
                                             haptics.tick()
-                                            scope.launch {
-                                                queueProgress.animateTo(
-                                                    targetValue = if (open) 1f else 0f,
-                                                    animationSpec = if (reduceMotion) tween(170) else spring(
-                                                        dampingRatio = 0.86f,
-                                                        stiffness = 350f
-                                                    ),
-                                                    initialVelocity = -velocity / queueTravelPx
-                                                )
-                                            }
+                                            animateQueueTo(open, velocity)
                                         }
                                         -1 -> {
                                             scope.launch {
@@ -608,8 +626,13 @@ fun PlayerStage(
                                             }
                                         }
                                         else -> {
-                                            scope.launch {
-                                                collapseNestedScroll?.onPostFling(Velocity.Zero, Velocity(0f, velocity))
+                                            if (isQueueDragActive) {
+                                                val open = queueDragTarget > 0.22f
+                                                animateQueueTo(open, velocity)
+                                            } else {
+                                                scope.launch {
+                                                    collapseNestedScroll?.onPostFling(Velocity.Zero, Velocity(0f, velocity))
+                                                }
                                             }
                                         }
                                     }
@@ -619,7 +642,7 @@ fun PlayerStage(
                         Modifier
                     }
                 )
-                .verticalScroll(scrollState, enabled = !isQueueMostlyOpen)
+                .verticalScroll(scrollState, enabled = !isQueueSettledOpen)
                 .padding(horizontal = 20.dp, vertical = if (isFullScreen) 4.dp else 14.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
@@ -1649,6 +1672,7 @@ fun PlayerStage(
 
             // Floating Liquid Glass Up Next Drawer rising from bottom edge
             val drawerShape = RoundedCornerShape(topStart = 30.dp, topEnd = 30.dp)
+            val drawerBgInteraction = remember { MutableInteractionSource() }
             Column(
                 modifier = Modifier
                     .fillMaxSize()
@@ -1666,94 +1690,108 @@ fun PlayerStage(
                     )
                     .liquidGlass(shape = drawerShape, elevated = true)
                     .background(colors.sheetBackground.copy(alpha = if (colors.isDark) 0.90f else 0.92f))
+                    .clickable(
+                        interactionSource = drawerBgInteraction,
+                        indication = null,
+                        onClick = {}
+                    )
                     .nestedScroll(queueCollapseNestedScroll)
                     .padding(horizontal = 18.dp, vertical = 10.dp)
             ) {
-                Box(
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .pointerInput(queueTravelPx) {
                             val tracker = VelocityTracker()
+                            var cumulativeDy = 0f
                             detectVerticalDragGestures(
-                                onDragStart = { tracker.resetTracking() },
+                                onDragStart = {
+                                    tracker.resetTracking()
+                                    cumulativeDy = 0f
+                                    queueAnimJob?.cancel()
+                                    queueAnimJob = null
+                                    isQueueDragActive = true
+                                    queueDragTarget = queueProgress.value
+                                },
                                 onVerticalDrag = { change, dragAmount ->
-                                    tracker.addPosition(change.uptimeMillis, change.position)
+                                    cumulativeDy += dragAmount
+                                    tracker.addPosition(change.uptimeMillis, Offset(0f, cumulativeDy))
                                     change.consume()
-                                    val next = (queueProgress.value - dragAmount / queueTravelPx).coerceIn(0f, 1f)
-                                    scope.launch { queueProgress.snapTo(next) }
+                                    snapQueueByDelta(dragAmount)
                                 },
                                 onDragEnd = {
                                     val vy = tracker.calculateVelocity().y
+                                    val currentQ = if (isQueueDragActive) queueDragTarget else queueProgress.value
                                     val stayOpen = when {
                                         vy > 380f -> false
                                         vy < -380f -> true
-                                        else -> queueProgress.value > 0.65f
+                                        else -> currentQ > 0.65f
                                     }
                                     haptics.tick()
-                                    scope.launch {
-                                        queueProgress.animateTo(
-                                            targetValue = if (stayOpen) 1f else 0f,
-                                            animationSpec = if (reduceMotion) tween(180) else spring(
-                                                dampingRatio = 0.86f,
-                                                stiffness = 350f
-                                            ),
-                                            initialVelocity = -vy / queueTravelPx
-                                        )
-                                    }
+                                    animateQueueTo(stayOpen, vy)
+                                },
+                                onDragCancel = {
+                                    val currentQ = if (isQueueDragActive) queueDragTarget else queueProgress.value
+                                    animateQueueTo(currentQ > 0.65f, 0f)
                                 }
                             )
                         }
-                        .padding(vertical = 6.dp),
-                    contentAlignment = Alignment.Center
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(width = 42.dp, height = 4.dp)
-                            .clip(CircleShape)
-                            .background(colors.handleBar)
-                    )
-                }
+                            .fillMaxWidth()
+                            .padding(vertical = 6.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(width = 42.dp, height = 4.dp)
+                                .clip(CircleShape)
+                                .background(colors.handleBar)
+                        )
+                    }
 
-                Spacer(modifier = Modifier.height(6.dp))
+                    Spacer(modifier = Modifier.height(6.dp))
 
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 4.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = if (manualQueueCount > 0) s.customQueueTitle else s.upNextTitle,
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = colors.textStrong
-                    )
                     Row(
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 4.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        if (manualQueueCount > 0) {
+                        Text(
+                            text = if (manualQueueCount > 0) s.customQueueTitle else s.upNextTitle,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = colors.textStrong
+                        )
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (manualQueueCount > 0) {
+                                Text(
+                                    text = s.clearQueue,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = colors.textStrong,
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .clickable {
+                                            haptics.tap()
+                                            onClearManualQueue()
+                                        }
+                                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                                )
+                            }
                             Text(
-                                text = s.clearQueue,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Medium,
-                                color = colors.textStrong,
-                                modifier = Modifier
-                                    .clip(CircleShape)
-                                    .clickable {
-                                        haptics.tap()
-                                        onClearManualQueue()
-                                    }
-                                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                                text = s.tracksCount(upNextTracks.size),
+                                fontFamily = JetBrainsMonoFontFamily,
+                                fontSize = 11.sp,
+                                color = colors.textMuted
                             )
                         }
-                        Text(
-                            text = s.tracksCount(upNextTracks.size),
-                            fontFamily = JetBrainsMonoFontFamily,
-                            fontSize = 11.sp,
-                            color = colors.textMuted
-                        )
                     }
                 }
 
@@ -1928,7 +1966,7 @@ private fun ArtworkCarouselStage(
                     detectHorizontalDragGestures(
                         onHorizontalDrag = { _, dragAmount ->
                             if (swipedToTrackId != null) return@detectHorizontalDragGestures
-                            scope.launch {
+                            scope.launch(start = CoroutineStart.UNDISPATCHED) {
                                 val nextVal = (dragOffsetPx.value + dragAmount).coerceIn(-widthPx, widthPx)
                                 dragOffsetPx.snapTo(nextVal)
                             }
@@ -3038,10 +3076,15 @@ fun MobileMiniPlayer(
                 )
                 .pointerInput(Unit) {
                     val velocityTracker = VelocityTracker()
+                    var cumulativeDy = 0f
                     detectVerticalDragGestures(
-                        onDragStart = { velocityTracker.resetTracking() },
+                        onDragStart = {
+                            velocityTracker.resetTracking()
+                            cumulativeDy = 0f
+                        },
                         onVerticalDrag = { change, dragAmount ->
-                            velocityTracker.addPosition(change.uptimeMillis, change.position)
+                            cumulativeDy += dragAmount
+                            velocityTracker.addPosition(change.uptimeMillis, Offset(0f, cumulativeDy))
                             change.consume()
                             onDragDelta(dragAmount)
                         },

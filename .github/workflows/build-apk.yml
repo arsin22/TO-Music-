@@ -49,27 +49,37 @@ jobs:
             yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null 2>&1 || true
           fi
 
+      - name: Extract app version
+        run: |
+          VERSION=$(grep -E 'versionName\s*=' app/build.gradle.kts | head -n1 | sed -E 's/.*"([^"]+)".*/\1/')
+          if [ -z "$VERSION" ]; then VERSION="1.0.0"; fi
+          echo "APP_VERSION=$VERSION" >> "$GITHUB_ENV"
+          echo "APK_FILENAME=XXI-Player-v${VERSION}.apk" >> "$GITHUB_ENV"
+
       - name: Build Release APK
         run: gradle :app:assembleRelease --no-daemon
 
-      - name: Prepare APK file
-        run: cp app/build/outputs/apk/release/app-release.apk XXI-Player.apk
+      - name: Prepare versioned APK file
+        run: cp app/build/outputs/apk/release/app-release.apk "$APK_FILENAME"
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: XXI-Player-APK
-          path: XXI-Player.apk
+          name: XXI-Player-v${{ env.APP_VERSION }}-APK
+          path: ${{ env.APK_FILENAME }}
 
-      - name: Publish APK to GitHub Releases
+      - name: Publish versioned APK to GitHub Releases
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if gh release view latest >/dev/null 2>&1; then
-            gh release upload latest XXI-Player.apk --clobber
+          TAG="v${APP_VERSION}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$APK_FILENAME" --clobber
+            gh release edit "$TAG" --latest
           else
-            gh release create latest XXI-Player.apk \
-              --title "XXI Player - Latest APK" \
-              --notes "Automatically built Android APK ready to install on your phone."
+            gh release create "$TAG" "$APK_FILENAME" \
+              --title "XXI Player ${TAG}" \
+              --notes "Release ${TAG} Android APK (${APK_FILENAME}) built automatically." \
+              --latest
           fi

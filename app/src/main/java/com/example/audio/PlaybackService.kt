@@ -44,11 +44,15 @@ import com.example.data.model.TrackEntity
 import com.example.widget.ToMusicWidgetProvider
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
+import com.google.common.util.concurrent.SettableFuture
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -72,6 +76,8 @@ class PlaybackService : MediaSessionService() {
     private var equalizer: Equalizer? = null
     private var latestGainsDb: IntArray = intArrayOf(0, 0, 0, 0, 0)
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val persistScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var periodicCheckpointJob: Job? = null
 
     private val favoriteCommand = SessionCommand(ACTION_TOGGLE_FAVORITE, Bundle.EMPTY)
     private val closeCommand = SessionCommand(ACTION_CLOSE_PLAYER, Bundle.EMPTY)
@@ -225,6 +231,10 @@ class PlaybackService : MediaSessionService() {
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 if (!isPlaying) {
                     AudioSpectrumHolder.clear()
+                    stopPeriodicCheckpoints()
+                    persistCurrentCheckpoint()
+                } else {
+                    startPeriodicCheckpoints()
                 }
                 refreshSnapshotAndUi(isPlayingOverride = isPlaying)
             }
@@ -232,6 +242,7 @@ class PlaybackService : MediaSessionService() {
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                 val id = mediaItem?.mediaId
                 if (!id.isNullOrBlank()) {
+                    persistCurrentCheckpoint(trackIdOverride = id, posMsOverride = rawPlayer.currentPosition.coerceAtLeast(0L))
                     serviceScope.launch {
                         val track = withContext(Dispatchers.IO) {
                             AppDatabase.getInstance(applicationContext).trackDao().getTrackById(id)
@@ -244,6 +255,18 @@ class PlaybackService : MediaSessionService() {
                 }
             }
 
+            override fun onPositionDiscontinuity(
+                oldPosition: Player.PositionInfo,
+                newPosition: Player.PositionInfo,
+                reason: Int
+            ) {
+                if (reason == Player.DISCONTINUITY_REASON_SEEK ||
+                    reason == Player.DISCONTINUITY_REASON_SEEK_ADJUSTMENT
+                ) {
+                    persistCurrentCheckpoint()
+                }
+            }
+
             override fun onPlaybackStateChanged(playbackState: Int) {
                 if (playbackState == Player.STATE_ENDED) {
                     handleSkipNext(fromTrackEnded = true)
@@ -252,12 +275,21 @@ class PlaybackService : MediaSessionService() {
         })
 
         serviceScope.launch {
-            val prefs = PlayerPreferences(applicationContext).eqSettingsFlow.first()
+            val prefsRepo = PlayerPreferences(applicationContext)
+            val prefs = prefsRepo.eqSettingsFlow.first()
             latestGainsDb = prefs.gainsDb.toIntArray()
             rawPlayer.volume = prefs.volume
             rawPlayer.setPlaybackSpeed(prefs.playbackRate)
             if (rawPlayer.audioSessionId != C.AUDIO_SESSION_ID_UNSET) {
                 attachEqualizer(rawPlayer.audioSessionId)
+            }
+            val resume = prefsRepo.playbackResumeFlow.first()
+            if (orderedPoolIds.isEmpty()) {
+                shuffleEnabled = resume.shuffle
+                repeatModeSetting = resume.repeatMode
+                if (manualQueueIds.isEmpty()) {
+                    manualQueueIds = resume.manualQueueIds
+                }
             }
         }
 
@@ -332,6 +364,63 @@ class PlaybackService : MediaSessionService() {
                     }
                     return super.onCustomCommand(session, controller, customCommand, args)
                 }
+
+                @OptIn(UnstableApi::class)
+                override fun onPlaybackResumption(
+                    mediaSession: MediaSession,
+                    controller: MediaSession.ControllerInfo
+                ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> {
+                    val future = SettableFuture.create<MediaSession.MediaItemsWithStartPosition>()
+                    serviceScope.launch {
+                        runCatching {
+                            val all = withContext(Dispatchers.IO) {
+                                AppDatabase.getInstance(applicationContext).trackDao().getAllTracksOnce()
+                            }
+                            val resume = withContext(Dispatchers.IO) {
+                                PlayerPreferences(applicationContext).playbackResumeFlow.first()
+                            }
+                            val candidate = resume.lastTrackId?.let { id -> all.firstOrNull { it.id == id } }
+                                ?: latestSnapshot?.trackId?.let { id -> all.firstOrNull { it.id == id } }
+                                ?: all.maxByOrNull { it.lastPlayedAt ?: 0L }
+                                ?: all.firstOrNull()
+                            val mediaUri = candidate?.let { resolvePlayableUri(it.audioFilePath) }
+                            if (candidate != null && mediaUri != null) {
+                                val artworkUri = candidate.coverFilePath?.let { path ->
+                                    when {
+                                        path.startsWith("content://") || path.startsWith("file://") -> Uri.parse(path)
+                                        else -> File(path).takeIf { it.exists() }?.let { Uri.fromFile(it) }
+                                    }
+                                }
+                                val metadata = MediaMetadata.Builder()
+                                    .setTitle(candidate.title)
+                                    .setArtist(candidate.artist)
+                                    .setAlbumTitle(candidate.album.ifBlank { "XXI Player" })
+                                    .apply { if (artworkUri != null) setArtworkUri(artworkUri) }
+                                    .build()
+                                val item = MediaItem.Builder()
+                                    .setMediaId(candidate.id)
+                                    .setUri(mediaUri)
+                                    .setMediaMetadata(metadata)
+                                    .build()
+                                val rawStart = if (candidate.id == resume.lastTrackId) resume.lastPositionMs else 0L
+                                val maxPosMs = ((candidate.durationSec * 1000.0).toLong() - 500L).coerceAtLeast(0L)
+                                val safeStart = if (maxPosMs > 1000L) rawStart.coerceIn(0L, maxPosMs) else rawStart.coerceAtLeast(0L)
+                                MediaSession.MediaItemsWithStartPosition(listOf(item), 0, safeStart)
+                            } else {
+                                null
+                            }
+                        }.onSuccess { result ->
+                            if (result != null) {
+                                future.set(result)
+                            } else {
+                                future.setException(IllegalStateException("No playable track available"))
+                            }
+                        }.onFailure { err ->
+                            future.setException(err)
+                        }
+                    }
+                    return future
+                }
             })
             .build()
     }
@@ -376,9 +465,10 @@ class PlaybackService : MediaSessionService() {
 
     private fun handleWidgetTogglePlay() {
         val player = exoPlayer ?: return
-        if (player.mediaItemCount > 0) {
+        if (player.mediaItemCount > 0 && player.playbackState != Player.STATE_IDLE) {
             if (player.isPlaying) {
                 player.pause()
+                persistCurrentCheckpoint()
             } else {
                 player.play()
             }
@@ -388,11 +478,16 @@ class PlaybackService : MediaSessionService() {
             val all = withContext(Dispatchers.IO) {
                 AppDatabase.getInstance(applicationContext).trackDao().getAllTracksOnce()
             }
-            val candidate = latestSnapshot?.trackId?.let { id -> all.firstOrNull { it.id == id } }
+            val resume = withContext(Dispatchers.IO) {
+                PlayerPreferences(applicationContext).playbackResumeFlow.first()
+            }
+            val candidate = resume.lastTrackId?.let { id -> all.firstOrNull { it.id == id } }
+                ?: latestSnapshot?.trackId?.let { id -> all.firstOrNull { it.id == id } }
                 ?: all.maxByOrNull { it.lastPlayedAt ?: 0L }
                 ?: all.firstOrNull()
             if (candidate != null) {
-                playTrackInternal(candidate, recordStats = true)
+                val startPosMs = if (candidate.id == resume.lastTrackId) resume.lastPositionMs else 0L
+                playTrackInternal(candidate, recordStats = true, startPositionMs = startPosMs)
             }
         }
     }
@@ -477,7 +572,11 @@ class PlaybackService : MediaSessionService() {
         return resolved.ifEmpty { all }
     }
 
-    private suspend fun playTrackInternal(track: TrackEntity, recordStats: Boolean) {
+    private suspend fun playTrackInternal(
+        track: TrackEntity,
+        recordStats: Boolean,
+        startPositionMs: Long = 0L
+    ) {
         val player = exoPlayer ?: return
         val mediaUri = resolvePlayableUri(track.audioFilePath) ?: return
         val artworkUri = track.coverFilePath?.let { path ->
@@ -499,17 +598,59 @@ class PlaybackService : MediaSessionService() {
             .setMediaMetadata(metadata)
             .build()
 
-        player.setMediaItem(item)
+        val maxPosMs = ((track.durationSec * 1000.0).toLong() - 500L).coerceAtLeast(0L)
+        val safeStartMs = if (maxPosMs > 1000L) {
+            startPositionMs.coerceIn(0L, maxPosMs)
+        } else {
+            startPositionMs.coerceAtLeast(0L)
+        }
+
+        player.setMediaItem(item, safeStartMs)
         player.prepare()
         player.play()
         updateSnapshot(track, isPlaying = true)
         updateSessionCustomLayout(track.isFavorite)
+        persistCurrentCheckpoint(trackIdOverride = track.id, posMsOverride = safeStartMs)
 
         if (recordStats) {
             withContext(Dispatchers.IO) {
                 AppDatabase.getInstance(applicationContext).trackDao()
                     .updatePlayStats(track.id, System.currentTimeMillis(), track.playCount + 1)
             }
+        }
+    }
+
+    private fun startPeriodicCheckpoints() {
+        if (periodicCheckpointJob?.isActive == true) return
+        periodicCheckpointJob = serviceScope.launch {
+            while (isActive) {
+                delay(3000L)
+                val player = exoPlayer
+                if (player != null && player.isPlaying) {
+                    persistCurrentCheckpoint()
+                }
+            }
+        }
+    }
+
+    private fun stopPeriodicCheckpoints() {
+        periodicCheckpointJob?.cancel()
+        periodicCheckpointJob = null
+    }
+
+    private fun persistCurrentCheckpoint(
+        trackIdOverride: String? = null,
+        posMsOverride: Long? = null
+    ) {
+        val player = exoPlayer
+        val trackId = trackIdOverride
+            ?: player?.currentMediaItem?.mediaId?.takeIf { it.isNotBlank() }
+            ?: latestSnapshot?.trackId
+            ?: return
+        val rawPosMs = posMsOverride ?: player?.currentPosition ?: 0L
+        val safePosMs = rawPosMs.coerceAtLeast(0L)
+        persistScope.launch {
+            PlayerPreferences(applicationContext).savePlaybackCheckpoint(trackId, safePosMs)
         }
     }
 
@@ -571,6 +712,8 @@ class PlaybackService : MediaSessionService() {
 
     private fun closePlaybackAndNotification() {
         AudioSpectrumHolder.clear()
+        stopPeriodicCheckpoints()
+        persistCurrentCheckpoint()
         exoPlayer?.let { player ->
             player.playWhenReady = false
             player.pause()
@@ -638,6 +781,7 @@ class PlaybackService : MediaSessionService() {
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
+        persistCurrentCheckpoint()
         val player = mediaSession?.player
         if (player == null || !player.playWhenReady || player.mediaItemCount == 0) {
             stopSelf()
@@ -646,6 +790,8 @@ class PlaybackService : MediaSessionService() {
 
     override fun onDestroy() {
         AudioSpectrumHolder.clear()
+        stopPeriodicCheckpoints()
+        persistCurrentCheckpoint()
         serviceScope.cancel()
         runCatching { equalizer?.release() }
         equalizer = null

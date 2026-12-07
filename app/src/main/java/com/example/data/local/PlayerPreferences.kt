@@ -6,15 +6,19 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.data.model.AppLanguage
 import com.example.data.model.AppThemeMode
 import com.example.data.model.EqPreset
+import com.example.data.model.RepeatMode
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 
 private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "avaplayer_prefs")
 
@@ -34,6 +38,14 @@ data class AppearanceSettingsState(
     val neutralBackground: Boolean = false
 )
 
+data class PlaybackResumeState(
+    val lastTrackId: String? = null,
+    val lastPositionMs: Long = 0L,
+    val shuffle: Boolean = false,
+    val repeatMode: RepeatMode = RepeatMode.ALL,
+    val manualQueueIds: List<String> = emptyList()
+)
+
 class PlayerPreferences(private val context: Context) {
     private object Keys {
         val SEEDED = booleanPreferencesKey("avaplayer_seeded_v1")
@@ -48,6 +60,11 @@ class PlayerPreferences(private val context: Context) {
         val REDUCE_MOTION = booleanPreferencesKey("reduce_motion_enabled")
         val NEUTRAL_BACKGROUND = booleanPreferencesKey("neutral_background_enabled")
         val IGNORED_MEDIASTORE_IDS = stringSetPreferencesKey("ignored_mediastore_ids")
+        val LAST_TRACK_ID = stringPreferencesKey("last_track_id")
+        val LAST_POSITION_MS = longPreferencesKey("last_position_ms")
+        val SHUFFLE_ENABLED = booleanPreferencesKey("shuffle_enabled")
+        val REPEAT_MODE = stringPreferencesKey("repeat_mode")
+        val MANUAL_QUEUE_IDS = stringPreferencesKey("manual_queue_ids")
     }
 
     val eqSettingsFlow: Flow<EqSettingsState> = context.dataStore.data.map { prefs ->
@@ -86,6 +103,27 @@ class PlayerPreferences(private val context: Context) {
             touchFeedbackEnabled = touchFeedback,
             reduceMotion = reduceMotion,
             neutralBackground = neutralBg
+        )
+    }
+
+    val playbackResumeFlow: Flow<PlaybackResumeState> = context.dataStore.data.map { prefs ->
+        val trackId = prefs[Keys.LAST_TRACK_ID]?.takeIf { it.isNotBlank() }
+        val posMs = (prefs[Keys.LAST_POSITION_MS] ?: 0L).coerceAtLeast(0L)
+        val shuffle = prefs[Keys.SHUFFLE_ENABLED] ?: false
+        val repeatName = prefs[Keys.REPEAT_MODE]
+        val repeatMode = RepeatMode.entries.firstOrNull { it.name == repeatName } ?: RepeatMode.ALL
+        val queueJson = prefs[Keys.MANUAL_QUEUE_IDS]
+        val queueIds = if (!queueJson.isNullOrBlank()) {
+            runCatching { Json.decodeFromString<List<String>>(queueJson) }.getOrDefault(emptyList())
+        } else {
+            emptyList()
+        }
+        PlaybackResumeState(
+            lastTrackId = trackId,
+            lastPositionMs = posMs,
+            shuffle = shuffle,
+            repeatMode = repeatMode,
+            manualQueueIds = queueIds
         )
     }
 
@@ -153,6 +191,40 @@ class PlayerPreferences(private val context: Context) {
         val normalized = if (kotlin.math.abs(speed - 1.5f) < 0.1f) 1.5f else 2.0f
         context.dataStore.edit { prefs ->
             prefs[Keys.FAST_SCRUB_SPEED] = normalized
+        }
+    }
+
+    suspend fun savePlaybackCheckpoint(trackId: String?, positionMs: Long) {
+        context.dataStore.edit { prefs ->
+            if (trackId.isNullOrBlank()) {
+                prefs.remove(Keys.LAST_TRACK_ID)
+                prefs[Keys.LAST_POSITION_MS] = 0L
+            } else {
+                prefs[Keys.LAST_TRACK_ID] = trackId
+                prefs[Keys.LAST_POSITION_MS] = positionMs.coerceAtLeast(0L)
+            }
+        }
+    }
+
+    suspend fun saveShuffle(enabled: Boolean) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.SHUFFLE_ENABLED] = enabled
+        }
+    }
+
+    suspend fun saveRepeatMode(mode: RepeatMode) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.REPEAT_MODE] = mode.name
+        }
+    }
+
+    suspend fun saveManualQueue(ids: List<String>) {
+        context.dataStore.edit { prefs ->
+            if (ids.isEmpty()) {
+                prefs.remove(Keys.MANUAL_QUEUE_IDS)
+            } else {
+                prefs[Keys.MANUAL_QUEUE_IDS] = Json.encodeToString(ids)
+            }
         }
     }
 }
