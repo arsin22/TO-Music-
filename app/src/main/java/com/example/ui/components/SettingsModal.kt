@@ -277,7 +277,7 @@ fun SettingsModal(
                     )
                 }
 
-                // 3b. Notification Style 3-way selector
+                // 3b. Notification Style 2-way selector
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
                         text = s.notificationStyleSection,
@@ -288,15 +288,15 @@ fun SettingsModal(
                     )
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         LiquidGlassChoiceChip(
-                            label = s.notifStyleDarkCardChip,
-                            selected = notificationStyle == NotificationStyle.SYSTEM_DARK_CARD,
-                            onClick = { onSelectNotificationStyle(NotificationStyle.SYSTEM_DARK_CARD) },
+                            label = s.notifStyleNativeChip,
+                            selected = notificationStyle == NotificationStyle.SYSTEM_NATIVE,
+                            onClick = { onSelectNotificationStyle(NotificationStyle.SYSTEM_NATIVE) },
                             modifier = Modifier
                                 .weight(1f)
-                                .testTag("settings_notif_dark_card")
+                                .testTag("settings_notif_native")
                         )
                         LiquidGlassChoiceChip(
                             label = s.notifStyleCapsuleChip,
@@ -306,20 +306,11 @@ fun SettingsModal(
                                 .weight(1f)
                                 .testTag("settings_notif_capsule")
                         )
-                        LiquidGlassChoiceChip(
-                            label = s.notifStyleNativeChip,
-                            selected = notificationStyle == NotificationStyle.SYSTEM_NATIVE,
-                            onClick = { onSelectNotificationStyle(NotificationStyle.SYSTEM_NATIVE) },
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("settings_notif_native")
-                        )
                     }
                     Text(
                         text = when (notificationStyle) {
-                            NotificationStyle.SYSTEM_DARK_CARD -> s.notifStyleDarkCardDesc
-                            NotificationStyle.CUSTOM_CAPSULE -> s.notifStyleCapsuleDesc
                             NotificationStyle.SYSTEM_NATIVE -> s.notifStyleNativeDesc
+                            NotificationStyle.CUSTOM_CAPSULE -> s.notifStyleCapsuleDesc
                         },
                         fontSize = 11.5.sp,
                         color = colors.textMuted,

@@ -125,7 +125,7 @@ class PlaybackService : MediaSessionService() {
         var onServiceClosedPlayback: (() -> Unit)? = null
 
         @Volatile
-        var notificationStyle: NotificationStyle = NotificationStyle.SYSTEM_DARK_CARD
+        var notificationStyle: NotificationStyle = NotificationStyle.SYSTEM_NATIVE
 
         @Volatile
         var latestTrackDurationMs: Long = 0L

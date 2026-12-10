@@ -77,7 +77,7 @@ data class PlayerUiState(
     val touchFeedbackEnabled: Boolean = true,
     val reduceMotion: Boolean = false,
     val neutralBackground: Boolean = false,
-    val notificationStyle: NotificationStyle = NotificationStyle.SYSTEM_DARK_CARD,
+    val notificationStyle: NotificationStyle = NotificationStyle.SYSTEM_NATIVE,
     val isPlaying: Boolean = false,
     val volume: Float = 0.85f,
     val shuffle: Boolean = false,
@@ -145,7 +145,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     private val _touchFeedbackEnabled = MutableStateFlow(true)
     private val _reduceMotion = MutableStateFlow(false)
     private val _neutralBackground = MutableStateFlow(false)
-    private val _notificationStyle = MutableStateFlow(NotificationStyle.SYSTEM_DARK_CARD)
+    private val _notificationStyle = MutableStateFlow(NotificationStyle.SYSTEM_NATIVE)
 
     private val _activeTrackId = MutableStateFlow<String?>(null)
     private val _isPlaying = MutableStateFlow(false)

@@ -37,7 +37,7 @@ data class AppearanceSettingsState(
     val touchFeedbackEnabled: Boolean = true,
     val reduceMotion: Boolean = false,
     val neutralBackground: Boolean = false,
-    val notificationStyle: NotificationStyle = NotificationStyle.SYSTEM_DARK_CARD
+    val notificationStyle: NotificationStyle = NotificationStyle.SYSTEM_NATIVE
 )
 
 data class PlaybackResumeState(
@@ -102,7 +102,7 @@ class PlayerPreferences(private val context: Context) {
         val neutralBg = prefs[Keys.NEUTRAL_BACKGROUND] ?: false
         val styleName = prefs[Keys.NOTIFICATION_STYLE]
         val notifStyle = NotificationStyle.entries.firstOrNull { it.name == styleName }
-            ?: NotificationStyle.SYSTEM_DARK_CARD
+            ?: NotificationStyle.SYSTEM_NATIVE
         AppearanceSettingsState(
             themeMode = theme,
             language = lang,

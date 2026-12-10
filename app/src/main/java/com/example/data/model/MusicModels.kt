@@ -18,9 +18,8 @@ enum class AppLanguage {
 }
 
 enum class NotificationStyle {
-    SYSTEM_DARK_CARD,
-    CUSTOM_CAPSULE,
-    SYSTEM_NATIVE
+    SYSTEM_NATIVE,
+    CUSTOM_CAPSULE
 }
 
 enum class RepeatMode {

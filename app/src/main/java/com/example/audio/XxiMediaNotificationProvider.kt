@@ -49,7 +49,7 @@ class XxiMediaNotificationProvider(
         private const val DEFAULT_ACCENT_DARK = 0xFF9E6648.toInt()
     }
 
-    private val darkCardProvider = object : DefaultMediaNotificationProvider(context) {
+    private val systemNativeProvider = object : DefaultMediaNotificationProvider(context) {
         override fun getMediaButtons(
             mediaSession: MediaSession,
             playerCommands: Player.Commands,
@@ -61,14 +61,14 @@ class XxiMediaNotificationProvider(
             for (btn in base) {
                 val customRes = when (btn.playerCommand) {
                     Player.COMMAND_SEEK_TO_PREVIOUS,
-                    Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM -> R.drawable.ic_widget_prev
+                    Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM -> R.drawable.ic_notif_round_prev
                     Player.COMMAND_PLAY_PAUSE -> if (showPauseButton) {
                         R.drawable.ic_notif_round_pause
                     } else {
                         R.drawable.ic_notif_round_play
                     }
                     Player.COMMAND_SEEK_TO_NEXT,
-                    Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM -> R.drawable.ic_widget_next
+                    Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM -> R.drawable.ic_notif_round_next
                     else -> 0
                 }
                 if (customRes != 0) {
@@ -93,12 +93,6 @@ class XxiMediaNotificationProvider(
         setSmallIcon(R.drawable.ic_notif_music)
     }
 
-    private val nativeSystemProvider = DefaultMediaNotificationProvider.Builder(context)
-        .build()
-        .apply {
-            setSmallIcon(R.drawable.ic_notif_music)
-        }
-
     private data class CachedArtwork(
         val key: String,
         val largeBitmap: Bitmap,
@@ -116,13 +110,7 @@ class XxiMediaNotificationProvider(
         onNotificationChangedCallback: MediaNotification.Provider.Callback
     ): MediaNotification {
         return when (PlaybackService.notificationStyle) {
-            NotificationStyle.SYSTEM_DARK_CARD -> darkCardProvider.createNotification(
-                mediaSession,
-                customLayout,
-                actionFactory,
-                onNotificationChangedCallback
-            )
-            NotificationStyle.SYSTEM_NATIVE -> nativeSystemProvider.createNotification(
+            NotificationStyle.SYSTEM_NATIVE -> systemNativeProvider.createNotification(
                 mediaSession,
                 customLayout,
                 actionFactory,
