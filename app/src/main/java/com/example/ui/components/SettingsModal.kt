@@ -56,6 +56,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.model.AppLanguage
 import com.example.data.model.AppThemeMode
+import com.example.data.model.NotificationStyle
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.LocalAppColors
 import com.example.ui.theme.LocalStrings
@@ -68,6 +69,7 @@ fun SettingsModal(
     touchFeedbackEnabled: Boolean,
     reduceMotion: Boolean,
     neutralBackground: Boolean,
+    notificationStyle: NotificationStyle,
     fastScrubSpeed: Float,
     trackCount: Int,
     hasAudioPermission: Boolean,
@@ -78,6 +80,7 @@ fun SettingsModal(
     onToggleTouchFeedback: (Boolean) -> Unit,
     onToggleReduceMotion: (Boolean) -> Unit,
     onToggleNeutralBackground: (Boolean) -> Unit,
+    onSelectNotificationStyle: (NotificationStyle) -> Unit,
     onSelectFastScrubSpeed: (Float) -> Unit,
     onRescanDevice: () -> Unit,
     onRequestAudioPermission: () -> Unit,
@@ -271,6 +274,57 @@ fun SettingsModal(
                         checked = neutralBackground,
                         onCheckedChange = onToggleNeutralBackground,
                         modifier = Modifier.testTag("settings_neutral_bg")
+                    )
+                }
+
+                // 3b. Notification Style 3-way selector
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = s.notificationStyleSection,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = colors.textStrong,
+                        modifier = Modifier.padding(horizontal = 4.dp)
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        LiquidGlassChoiceChip(
+                            label = s.notifStyleDarkCardChip,
+                            selected = notificationStyle == NotificationStyle.SYSTEM_DARK_CARD,
+                            onClick = { onSelectNotificationStyle(NotificationStyle.SYSTEM_DARK_CARD) },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("settings_notif_dark_card")
+                        )
+                        LiquidGlassChoiceChip(
+                            label = s.notifStyleCapsuleChip,
+                            selected = notificationStyle == NotificationStyle.CUSTOM_CAPSULE,
+                            onClick = { onSelectNotificationStyle(NotificationStyle.CUSTOM_CAPSULE) },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("settings_notif_capsule")
+                        )
+                        LiquidGlassChoiceChip(
+                            label = s.notifStyleNativeChip,
+                            selected = notificationStyle == NotificationStyle.SYSTEM_NATIVE,
+                            onClick = { onSelectNotificationStyle(NotificationStyle.SYSTEM_NATIVE) },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("settings_notif_native")
+                        )
+                    }
+                    Text(
+                        text = when (notificationStyle) {
+                            NotificationStyle.SYSTEM_DARK_CARD -> s.notifStyleDarkCardDesc
+                            NotificationStyle.CUSTOM_CAPSULE -> s.notifStyleCapsuleDesc
+                            NotificationStyle.SYSTEM_NATIVE -> s.notifStyleNativeDesc
+                        },
+                        fontSize = 11.5.sp,
+                        color = colors.textMuted,
+                        lineHeight = 17.sp,
+                        modifier = Modifier.padding(horizontal = 6.dp)
                     )
                 }
 

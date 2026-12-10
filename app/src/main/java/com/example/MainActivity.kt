@@ -1161,24 +1161,28 @@ fun ToMusicApp(
                     val targetArtW = endArt.width * endVisualScale
                     val targetArtH = endArt.height * endVisualScale
 
-                    TrackArtwork(
-                        title = activeTrack.title,
-                        coverFilePath = activeTrack.coverFilePath,
-                        accentHue = activeTrack.accentHue,
-                        size = ArtworkSize.LG,
-                        isPlaying = state.isPlaying,
-                        modifier = Modifier.graphicsLayer {
-                            val p = expandProgress.value.coerceIn(0f, 1f)
-                            val cx = lerp(startArt.center.x, endArt.center.x, p)
-                            val cy = lerp(startArt.center.y, endArt.center.y, p)
-                            val currW = lerp(startArt.width, targetArtW, p)
-                            val currH = lerp(startArt.height, targetArtH, p)
-                            scaleX = (currW / endArt.width).coerceAtLeast(0.05f)
-                            scaleY = (currH / endArt.height).coerceAtLeast(0.05f)
-                            translationX = cx - endArt.width / 2f
-                            translationY = cy - endArt.height / 2f
+                    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                        Box(modifier = Modifier.fillMaxSize()) {
+                            TrackArtwork(
+                                title = activeTrack.title,
+                                coverFilePath = activeTrack.coverFilePath,
+                                accentHue = activeTrack.accentHue,
+                                size = ArtworkSize.LG,
+                                isPlaying = state.isPlaying,
+                                modifier = Modifier.graphicsLayer {
+                                    val p = expandProgress.value.coerceIn(0f, 1f)
+                                    val cx = lerp(startArt.center.x, endArt.center.x, p)
+                                    val cy = lerp(startArt.center.y, endArt.center.y, p)
+                                    val currW = lerp(startArt.width, targetArtW, p)
+                                    val currH = lerp(startArt.height, targetArtH, p)
+                                    scaleX = (currW / endArt.width).coerceAtLeast(0.05f)
+                                    scaleY = (currH / endArt.height).coerceAtLeast(0.05f)
+                                    translationX = cx - endArt.width / 2f
+                                    translationY = cy - endArt.height / 2f
+                                }
+                            )
                         }
-                    )
+                    }
                 }
             }
 
@@ -1228,6 +1232,7 @@ fun ToMusicApp(
             touchFeedbackEnabled = state.touchFeedbackEnabled,
             reduceMotion = state.reduceMotion,
             neutralBackground = state.neutralBackground,
+            notificationStyle = state.notificationStyle,
             fastScrubSpeed = state.fastScrubSpeed,
             trackCount = state.allTracks.size,
             hasAudioPermission = state.hasAudioPermission,
@@ -1238,6 +1243,7 @@ fun ToMusicApp(
             onToggleTouchFeedback = viewModel::setTouchFeedbackEnabled,
             onToggleReduceMotion = viewModel::setReduceMotion,
             onToggleNeutralBackground = viewModel::setNeutralBackground,
+            onSelectNotificationStyle = viewModel::setNotificationStyle,
             onSelectFastScrubSpeed = viewModel::setFastScrubSpeed,
             onRescanDevice = { viewModel.refreshDeviceLibrary(quiet = false, resetIgnored = true) },
             onRequestAudioPermission = requestAudioAccess,

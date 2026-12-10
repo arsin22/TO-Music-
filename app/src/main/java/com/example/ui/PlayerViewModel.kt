@@ -24,6 +24,7 @@ import com.example.data.model.AppThemeMode
 import com.example.data.model.ArtistGroup
 import com.example.data.model.EqPreset
 import com.example.data.model.LibraryTab
+import com.example.data.model.NotificationStyle
 import com.example.data.model.RepeatMode
 import com.example.data.model.SortMode
 import com.example.data.model.TrackEntity
@@ -76,6 +77,7 @@ data class PlayerUiState(
     val touchFeedbackEnabled: Boolean = true,
     val reduceMotion: Boolean = false,
     val neutralBackground: Boolean = false,
+    val notificationStyle: NotificationStyle = NotificationStyle.SYSTEM_DARK_CARD,
     val isPlaying: Boolean = false,
     val volume: Float = 0.85f,
     val shuffle: Boolean = false,
@@ -143,6 +145,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     private val _touchFeedbackEnabled = MutableStateFlow(true)
     private val _reduceMotion = MutableStateFlow(false)
     private val _neutralBackground = MutableStateFlow(false)
+    private val _notificationStyle = MutableStateFlow(NotificationStyle.SYSTEM_DARK_CARD)
 
     private val _activeTrackId = MutableStateFlow<String?>(null)
     private val _isPlaying = MutableStateFlow(false)
@@ -202,6 +205,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         val touchFeedbackEnabled: Boolean,
         val reduceMotion: Boolean,
         val neutralBackground: Boolean,
+        val notificationStyle: NotificationStyle,
         val jumpSignal: Int,
         val isMobileSheetOpen: Boolean,
         val statusNotice: String?,
@@ -279,8 +283,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         combine(_modalTrackId, _showLyricsModal, _showRingtoneModal, _showEqModal, _showEditModal, _showSettingsModal) { arr ->
             arr
         },
-        combine(_touchFeedbackEnabled, _reduceMotion, _neutralBackground) { a, b, c ->
-            Triple(a, b, c)
+        combine(_touchFeedbackEnabled, _reduceMotion, _neutralBackground, _notificationStyle) { a, b, c, d ->
+            listOf(a, b, c, d)
         }
     ) { p1, p2, p3, p4, p5 ->
         UiMetaState(
@@ -290,9 +294,10 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             hasAudioPermission = p1[3] as Boolean,
             themeMode = p1[4] as AppThemeMode,
             appLanguage = p2[0] as AppLanguage,
-            touchFeedbackEnabled = p5.first,
-            reduceMotion = p5.second,
-            neutralBackground = p5.third,
+            touchFeedbackEnabled = p5[0] as Boolean,
+            reduceMotion = p5[1] as Boolean,
+            neutralBackground = p5[2] as Boolean,
+            notificationStyle = p5[3] as NotificationStyle,
             jumpSignal = p2[1] as Int,
             isMobileSheetOpen = p2[2] as Boolean,
             statusNotice = p2[3] as String?,
@@ -368,6 +373,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             touchFeedbackEnabled = meta.touchFeedbackEnabled,
             reduceMotion = meta.reduceMotion,
             neutralBackground = meta.neutralBackground,
+            notificationStyle = meta.notificationStyle,
             isPlaying = playback.isPlaying,
             volume = playback.volume,
             shuffle = playback.shuffle,
@@ -433,6 +439,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 _touchFeedbackEnabled.value = appearance.touchFeedbackEnabled
                 _reduceMotion.value = appearance.reduceMotion
                 _neutralBackground.value = appearance.neutralBackground
+                _notificationStyle.value = appearance.notificationStyle
+                PlaybackService.notificationStyle = appearance.notificationStyle
 
                 val resume = preferences.playbackResumeFlow.first()
                 _shuffle.value = resume.shuffle
@@ -542,6 +550,22 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         _neutralBackground.value = enabled
         viewModelScope.launch {
             preferences.saveNeutralBackground(enabled)
+        }
+    }
+
+    fun setNotificationStyle(style: NotificationStyle) {
+        if (_notificationStyle.value == style) return
+        _notificationStyle.value = style
+        PlaybackService.notificationStyle = style
+        viewModelScope.launch {
+            preferences.saveNotificationStyle(style)
+        }
+        val controller = mediaController
+        if (controller != null && controller.isConnected) {
+            controller.sendCustomCommand(
+                SessionCommand(PlaybackService.ACTION_SET_NOTIF_STYLE, Bundle.EMPTY),
+                Bundle.EMPTY
+            )
         }
     }
 

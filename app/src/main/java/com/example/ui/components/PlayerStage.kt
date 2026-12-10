@@ -2876,18 +2876,7 @@ fun SleekSlider(
         valueRange = valueRange,
         interactionSource = interactionSource,
         thumb = {
-            val pillH = if (isDragged) 14.dp else 10.dp
-            Box(
-                modifier = Modifier
-                    .size(width = if (isDragged) 4.dp else 3.dp, height = pillH)
-                    .shadow(
-                        elevation = 4.dp,
-                        shape = CircleShape,
-                        ambientColor = Color.White.copy(alpha = 0.5f)
-                    )
-                    .clip(CircleShape)
-                    .background(Color.White)
-            )
+            Box(modifier = Modifier.size(0.dp))
         },
         track = { sliderState ->
             val span = (sliderState.valueRange.endInclusive - sliderState.valueRange.start).coerceAtLeast(1e-4f)
@@ -2906,7 +2895,11 @@ fun SleekSlider(
                 val hPx = trackHeight.toPx()
                 val topY = (size.height - hPx) / 2f
                 val corner = CornerRadius(hPx / 2f, hPx / 2f)
-                val fillW = (size.width * fraction).coerceIn(if (fraction > 0f) hPx else 0f, size.width)
+                val fillW = if (fraction <= 0.001f) {
+                    0f
+                } else {
+                    lerp(hPx, size.width, fraction).coerceIn(hPx, size.width)
+                }
 
                 outerPath.reset()
                 outerPath.addRoundRect(RoundRect(0f, topY, size.width, topY + hPx, corner))

@@ -13,6 +13,7 @@ import androidx.datastore.preferences.preferencesDataStore
 import com.example.data.model.AppLanguage
 import com.example.data.model.AppThemeMode
 import com.example.data.model.EqPreset
+import com.example.data.model.NotificationStyle
 import com.example.data.model.RepeatMode
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -35,7 +36,8 @@ data class AppearanceSettingsState(
     val language: AppLanguage = AppLanguage.SYSTEM,
     val touchFeedbackEnabled: Boolean = true,
     val reduceMotion: Boolean = false,
-    val neutralBackground: Boolean = false
+    val neutralBackground: Boolean = false,
+    val notificationStyle: NotificationStyle = NotificationStyle.SYSTEM_DARK_CARD
 )
 
 data class PlaybackResumeState(
@@ -59,6 +61,7 @@ class PlayerPreferences(private val context: Context) {
         val TOUCH_FEEDBACK = booleanPreferencesKey("touch_feedback_enabled")
         val REDUCE_MOTION = booleanPreferencesKey("reduce_motion_enabled")
         val NEUTRAL_BACKGROUND = booleanPreferencesKey("neutral_background_enabled")
+        val NOTIFICATION_STYLE = stringPreferencesKey("notification_style")
         val IGNORED_MEDIASTORE_IDS = stringSetPreferencesKey("ignored_mediastore_ids")
         val LAST_TRACK_ID = stringPreferencesKey("last_track_id")
         val LAST_POSITION_MS = longPreferencesKey("last_position_ms")
@@ -97,12 +100,16 @@ class PlayerPreferences(private val context: Context) {
         val touchFeedback = prefs[Keys.TOUCH_FEEDBACK] ?: true
         val reduceMotion = prefs[Keys.REDUCE_MOTION] ?: false
         val neutralBg = prefs[Keys.NEUTRAL_BACKGROUND] ?: false
+        val styleName = prefs[Keys.NOTIFICATION_STYLE]
+        val notifStyle = NotificationStyle.entries.firstOrNull { it.name == styleName }
+            ?: NotificationStyle.SYSTEM_DARK_CARD
         AppearanceSettingsState(
             themeMode = theme,
             language = lang,
             touchFeedbackEnabled = touchFeedback,
             reduceMotion = reduceMotion,
-            neutralBackground = neutralBg
+            neutralBackground = neutralBg,
+            notificationStyle = notifStyle
         )
     }
 
@@ -153,6 +160,10 @@ class PlayerPreferences(private val context: Context) {
 
     suspend fun saveNeutralBackground(enabled: Boolean) {
         context.dataStore.edit { it[Keys.NEUTRAL_BACKGROUND] = enabled }
+    }
+
+    suspend fun saveNotificationStyle(style: NotificationStyle) {
+        context.dataStore.edit { it[Keys.NOTIFICATION_STYLE] = style.name }
     }
 
     suspend fun getIgnoredMediaStoreIds(): Set<String> {

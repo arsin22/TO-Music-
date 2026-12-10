@@ -23,4 +23,5 @@
     <string name="edit_action">ویرایش</string>
     <string name="close_action">بستن</string>
     <string name="notif_favorite_action">علاقه‌مندی</string>
+    <string name="playback_notification_channel">پخش موسیقی</string>
 </resources>

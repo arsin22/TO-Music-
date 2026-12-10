@@ -10,6 +10,7 @@ import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.DeviceInfo
+import androidx.media3.common.FlagSet
 import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
@@ -30,7 +31,6 @@ import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.audio.TeeAudioProcessor
 import androidx.media3.session.CommandButton
-import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import androidx.media3.session.SessionCommand
@@ -39,6 +39,7 @@ import com.example.MainActivity
 import com.example.R
 import com.example.data.local.AppDatabase
 import com.example.data.local.PlayerPreferences
+import com.example.data.model.NotificationStyle
 import com.example.data.model.RepeatMode
 import com.example.data.model.TrackEntity
 import com.example.widget.ToMusicWidgetProvider
@@ -78,17 +79,21 @@ class PlaybackService : MediaSessionService() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val persistScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var periodicCheckpointJob: Job? = null
+    private var notifTickJob: Job? = null
+    private var lastNotifSecond: Long = -1L
 
     private val favoriteCommand = SessionCommand(ACTION_TOGGLE_FAVORITE, Bundle.EMPTY)
     private val closeCommand = SessionCommand(ACTION_CLOSE_PLAYER, Bundle.EMPTY)
     private val eqCommand = SessionCommand(ACTION_SET_EQ, Bundle.EMPTY)
     private val syncMetaCommand = SessionCommand(ACTION_SYNC_STATE, Bundle.EMPTY)
+    private val notifStyleCommand = SessionCommand(ACTION_SET_NOTIF_STYLE, Bundle.EMPTY)
 
     companion object {
         const val ACTION_SET_EQ = "com.example.action.SET_EQ"
         const val ACTION_TOGGLE_FAVORITE = "com.example.action.TOGGLE_FAVORITE"
         const val ACTION_CLOSE_PLAYER = "com.example.action.CLOSE_PLAYER"
         const val ACTION_SYNC_STATE = "com.example.action.SYNC_STATE"
+        const val ACTION_SET_NOTIF_STYLE = "com.example.action.SET_NOTIF_STYLE"
 
         const val ACTION_WIDGET_TOGGLE_PLAY = "com.example.action.WIDGET_TOGGLE_PLAY"
         const val ACTION_WIDGET_NEXT = "com.example.action.WIDGET_NEXT"
@@ -118,18 +123,19 @@ class PlaybackService : MediaSessionService() {
 
         @Volatile
         var onServiceClosedPlayback: (() -> Unit)? = null
+
+        @Volatile
+        var notificationStyle: NotificationStyle = NotificationStyle.SYSTEM_DARK_CARD
+
+        @Volatile
+        var latestTrackDurationMs: Long = 0L
     }
 
     @OptIn(UnstableApi::class)
     override fun onCreate() {
         super.onCreate()
 
-        val notificationProvider = DefaultMediaNotificationProvider.Builder(this)
-            .build()
-            .apply {
-                setSmallIcon(R.drawable.ic_notif_music)
-            }
-        setMediaNotificationProvider(notificationProvider)
+        setMediaNotificationProvider(XxiMediaNotificationProvider(applicationContext))
 
         val audioAttributes = AudioAttributes.Builder()
             .setUsage(C.USAGE_MEDIA)
@@ -217,6 +223,14 @@ class PlaybackService : MediaSessionService() {
                 handleSkipPrev()
             }
 
+            override fun getMediaMetadata(): MediaMetadata {
+                val base = super.getMediaMetadata()
+                val extras = Bundle(base.extras ?: Bundle.EMPTY).apply {
+                    putInt("xxi_notif_style", notificationStyle.ordinal)
+                }
+                return base.buildUpon().setExtras(extras).build()
+            }
+
             override fun seekToPreviousMediaItem() {
                 handleSkipPrev()
             }
@@ -232,11 +246,14 @@ class PlaybackService : MediaSessionService() {
                 if (!isPlaying) {
                     AudioSpectrumHolder.clear()
                     stopPeriodicCheckpoints()
+                    stopNotifProgressTicker()
                     persistCurrentCheckpoint()
                 } else {
                     startPeriodicCheckpoints()
+                    startNotifProgressTicker()
                 }
                 refreshSnapshotAndUi(isPlayingOverride = isPlaying)
+                requestCustomNotificationRefresh()
             }
 
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
@@ -248,8 +265,10 @@ class PlaybackService : MediaSessionService() {
                             AppDatabase.getInstance(applicationContext).trackDao().getTrackById(id)
                         }
                         if (track != null) {
+                            latestTrackDurationMs = (track.durationSec * 1000.0).toLong().coerceAtLeast(0L)
                             updateSnapshot(track, rawPlayer.isPlaying)
                             updateSessionCustomLayout(track.isFavorite)
+                            requestCustomNotificationRefresh()
                         }
                     }
                 }
@@ -264,18 +283,23 @@ class PlaybackService : MediaSessionService() {
                     reason == Player.DISCONTINUITY_REASON_SEEK_ADJUSTMENT
                 ) {
                     persistCurrentCheckpoint()
+                    requestCustomNotificationRefresh()
                 }
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {
                 if (playbackState == Player.STATE_ENDED) {
                     handleSkipNext(fromTrackEnded = true)
+                } else if (playbackState == Player.STATE_READY) {
+                    requestCustomNotificationRefresh()
                 }
             }
         })
 
         serviceScope.launch {
             val prefsRepo = PlayerPreferences(applicationContext)
+            val appearance = prefsRepo.appearanceSettingsFlow.first()
+            notificationStyle = appearance.notificationStyle
             val prefs = prefsRepo.eqSettingsFlow.first()
             latestGainsDb = prefs.gainsDb.toIntArray()
             rawPlayer.volume = prefs.volume
@@ -291,6 +315,7 @@ class PlaybackService : MediaSessionService() {
                     manualQueueIds = resume.manualQueueIds
                 }
             }
+            requestCustomNotificationRefresh()
         }
 
         val launchIntent = Intent(this, MainActivity::class.java).apply {
@@ -305,6 +330,7 @@ class PlaybackService : MediaSessionService() {
 
         mediaSession = MediaSession.Builder(this, wrappedPlayer)
             .setSessionActivity(pendingIntent)
+            .setBitmapLoader(XxiMediaBitmapLoader(applicationContext))
             .setCustomLayout(buildCustomButtons(isFavorite = false))
             .setCallback(object : MediaSession.Callback {
                 override fun onConnect(
@@ -317,6 +343,7 @@ class PlaybackService : MediaSessionService() {
                         .add(favoriteCommand)
                         .add(closeCommand)
                         .add(syncMetaCommand)
+                        .add(notifStyleCommand)
                         .build()
                     val playerCommands = MediaSession.ConnectionResult.DEFAULT_PLAYER_COMMANDS
                         .buildUpon()
@@ -359,6 +386,28 @@ class PlaybackService : MediaSessionService() {
 
                         ACTION_SYNC_STATE -> {
                             refreshSnapshotAndUi()
+                            requestCustomNotificationRefresh()
+                            return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+                        }
+
+                        ACTION_SET_NOTIF_STYLE -> {
+                            lastNotifSecond = -1L
+                            if (notificationStyle == NotificationStyle.CUSTOM_CAPSULE) {
+                                startNotifProgressTicker()
+                            } else {
+                                stopNotifProgressTicker()
+                            }
+                            val meta = wrappedPlayer.mediaMetadata
+                            val events = Player.Events(
+                                FlagSet.Builder()
+                                    .add(Player.EVENT_MEDIA_METADATA_CHANGED)
+                                    .build()
+                            )
+                            listenerWrappers.values.forEach { proxy ->
+                                proxy.onMediaMetadataChanged(meta)
+                                proxy.onEvents(wrappedPlayer, events)
+                            }
+                            mediaSession?.let { onUpdateNotification(it) }
                             return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
                         }
                     }
@@ -638,6 +687,43 @@ class PlaybackService : MediaSessionService() {
         periodicCheckpointJob = null
     }
 
+    private fun startNotifProgressTicker() {
+        if (notificationStyle != NotificationStyle.CUSTOM_CAPSULE) return
+        if (notifTickJob?.isActive == true) return
+        notifTickJob = serviceScope.launch {
+            while (isActive) {
+                val player = exoPlayer
+                val session = mediaSession
+                if (notificationStyle == NotificationStyle.CUSTOM_CAPSULE &&
+                    player != null && session != null &&
+                    player.isPlaying && player.mediaItemCount > 0
+                ) {
+                    val sec = player.currentPosition.coerceAtLeast(0L) / 1000L
+                    if (sec != lastNotifSecond) {
+                        lastNotifSecond = sec
+                        onUpdateNotification(session)
+                    }
+                }
+                delay(500L)
+            }
+        }
+    }
+
+    private fun stopNotifProgressTicker() {
+        notifTickJob?.cancel()
+        notifTickJob = null
+    }
+
+    private fun requestCustomNotificationRefresh() {
+        if (notificationStyle != NotificationStyle.CUSTOM_CAPSULE) return
+        val session = mediaSession ?: return
+        val player = exoPlayer ?: return
+        if (player.mediaItemCount > 0) {
+            lastNotifSecond = player.currentPosition.coerceAtLeast(0L) / 1000L
+            onUpdateNotification(session)
+        }
+    }
+
     private fun persistCurrentCheckpoint(
         trackIdOverride: String? = null,
         posMsOverride: Long? = null
@@ -691,6 +777,7 @@ class PlaybackService : MediaSessionService() {
     }
 
     private fun updateSnapshot(track: TrackEntity, isPlaying: Boolean) {
+        latestTrackDurationMs = (track.durationSec * 1000.0).toLong().coerceAtLeast(0L)
         val snap = WidgetSnapshot(
             trackId = track.id,
             title = track.title,
@@ -708,11 +795,13 @@ class PlaybackService : MediaSessionService() {
             isPlaying = snap.isPlaying,
             isFavorite = snap.isFavorite
         )
+        requestCustomNotificationRefresh()
     }
 
     private fun closePlaybackAndNotification() {
         AudioSpectrumHolder.clear()
         stopPeriodicCheckpoints()
+        stopNotifProgressTicker()
         persistCurrentCheckpoint()
         exoPlayer?.let { player ->
             player.playWhenReady = false
@@ -791,6 +880,7 @@ class PlaybackService : MediaSessionService() {
     override fun onDestroy() {
         AudioSpectrumHolder.clear()
         stopPeriodicCheckpoints()
+        stopNotifProgressTicker()
         persistCurrentCheckpoint()
         serviceScope.cancel()
         runCatching { equalizer?.release() }
