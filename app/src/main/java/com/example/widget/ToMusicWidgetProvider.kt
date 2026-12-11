@@ -18,10 +18,13 @@ import android.graphics.RadialGradient
 import android.graphics.RectF
 import android.graphics.Shader
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.util.SizeF
 import android.view.View
 import android.widget.RemoteViews
 import androidx.core.content.ContextCompat
+import androidx.core.os.BundleCompat
 import com.example.MainActivity
 import com.example.R
 import com.example.audio.PlaybackService
@@ -91,8 +94,26 @@ class ToMusicWidgetProvider : AppWidgetProvider() {
             }
         }
 
-        private fun resolveWidgetDpSize(context: Context, options: Bundle): Pair<Int, Int> {
+        private fun resolveWidgetDpSize(context: Context, options: Bundle): Triple<Int, Int, Boolean> {
             val isLandscape = context.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                val sizes = BundleCompat.getParcelableArrayList(
+                    options,
+                    AppWidgetManager.OPTION_APPWIDGET_SIZES,
+                    SizeF::class.java
+                )
+                if (!sizes.isNullOrEmpty()) {
+                    val picked = if (isLandscape) {
+                        sizes.maxByOrNull { it.width }
+                    } else {
+                        sizes.minByOrNull { it.width }
+                    }
+                    if (picked != null && picked.width > 0f && picked.height > 0f) {
+                        return Triple(picked.width.toInt(), picked.height.toInt(), isLandscape)
+                    }
+                }
+            }
+
             val minW = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 0)
             val maxW = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH, 0)
             val minH = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 0)
@@ -101,9 +122,10 @@ class ToMusicWidgetProvider : AppWidgetProvider() {
             val widthDp = if (isLandscape) (if (maxW > 0) maxW else minW) else minW
             val heightDp = if (isLandscape) minH else (if (maxH > 0) maxH else minH)
 
-            return Pair(
+            return Triple(
                 if (widthDp > 0) widthDp else 190,
-                if (heightDp > 0) heightDp else 62
+                if (heightDp > 0) heightDp else 62,
+                isLandscape
             )
         }
 
@@ -118,9 +140,11 @@ class ToMusicWidgetProvider : AppWidgetProvider() {
             isPlaying: Boolean,
             isFavorite: Boolean
         ): RemoteViews {
-            val (widthDp, heightDp) = resolveWidgetDpSize(context, options)
+            val (widthDp, heightDp, isLandscape) = resolveWidgetDpSize(context, options)
+            val rawMinH = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 0)
             val mode = when {
-                heightDp < 102 -> WidgetLayoutMode.COMPACT
+                heightDp < 124 -> WidgetLayoutMode.COMPACT
+                !isLandscape && rawMinH in 1 until 104 && heightDp < 134 -> WidgetLayoutMode.COMPACT
                 widthDp < 285 -> WidgetLayoutMode.STACKED
                 else -> WidgetLayoutMode.FULL
             }

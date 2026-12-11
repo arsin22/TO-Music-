@@ -1,12 +1,18 @@
 package com.example.audio
 
+import android.app.NotificationChannel
+import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ServiceInfo
 import android.media.audiofx.Equalizer
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import androidx.annotation.OptIn
+import androidx.core.app.NotificationCompat
+import androidx.core.app.ServiceCompat
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.DeviceInfo
@@ -31,6 +37,7 @@ import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.audio.TeeAudioProcessor
 import androidx.media3.session.CommandButton
+import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import androidx.media3.session.SessionCommand
@@ -316,6 +323,11 @@ class PlaybackService : MediaSessionService() {
                 }
             }
             requestCustomNotificationRefresh()
+            mediaSession?.let { sess ->
+                if (rawPlayer.mediaItemCount > 0) {
+                    onUpdateNotification(sess, rawPlayer.playWhenReady)
+                }
+            }
         }
 
         val launchIntent = Intent(this, MainActivity::class.java).apply {
@@ -472,6 +484,7 @@ class PlaybackService : MediaSessionService() {
                 }
             })
             .build()
+        mediaSession?.let { addSession(it) }
     }
 
     @OptIn(UnstableApi::class)
@@ -503,13 +516,83 @@ class PlaybackService : MediaSessionService() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        mediaSession?.let { addSession(it) }
         when (intent?.action) {
-            ACTION_WIDGET_TOGGLE_PLAY -> handleWidgetTogglePlay()
-            ACTION_WIDGET_NEXT -> handleSkipNext(fromTrackEnded = false)
-            ACTION_WIDGET_PREV -> handleSkipPrev()
+            ACTION_WIDGET_TOGGLE_PLAY -> {
+                promoteForegroundForWidgetColdStart()
+                handleWidgetTogglePlay()
+            }
+            ACTION_WIDGET_NEXT -> {
+                promoteForegroundForWidgetColdStart()
+                handleSkipNext(fromTrackEnded = false)
+            }
+            ACTION_WIDGET_PREV -> {
+                promoteForegroundForWidgetColdStart()
+                handleSkipPrev()
+            }
             ACTION_WIDGET_TOGGLE_FAVORITE -> toggleCurrentFavoriteFromService()
         }
         return super.onStartCommand(intent, flags, startId)
+    }
+
+    @OptIn(UnstableApi::class)
+    private fun promoteForegroundForWidgetColdStart() {
+        val player = exoPlayer ?: return
+        if (player.mediaItemCount > 0 && player.playbackState != Player.STATE_IDLE) return
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+            if (nm != null && nm.getNotificationChannel(XxiMediaNotificationProvider.CHANNEL_ID) == null) {
+                val ch = NotificationChannel(
+                    XxiMediaNotificationProvider.CHANNEL_ID,
+                    getString(R.string.playback_notification_channel),
+                    NotificationManager.IMPORTANCE_LOW
+                ).apply {
+                    setShowBadge(false)
+                    setSound(null, null)
+                    enableVibration(false)
+                    lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
+                }
+                nm.createNotificationChannel(ch)
+            }
+        }
+
+        val launchIntent = Intent(this, MainActivity::class.java).apply {
+            this.flags = Intent.FLAG_ACTIVITY_SINGLE_TOP
+        }
+        val contentPending = PendingIntent.getActivity(
+            this,
+            0,
+            launchIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val snap = latestSnapshot
+        val tempNotif = NotificationCompat.Builder(this, XxiMediaNotificationProvider.CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_notif_music)
+            .setContentTitle(snap?.title?.takeIf { it.isNotBlank() } ?: getString(R.string.brand_wordmark))
+            .setContentText(snap?.artist?.takeIf { it.isNotBlank() } ?: getString(R.string.now_playing))
+            .setContentIntent(contentPending)
+            .setSilent(true)
+            .setOnlyAlertOnce(true)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setCategory(NotificationCompat.CATEGORY_TRANSPORT)
+            .build()
+
+        val fgsType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+        } else {
+            0
+        }
+        runCatching {
+            ServiceCompat.startForeground(
+                this,
+                DefaultMediaNotificationProvider.DEFAULT_NOTIFICATION_ID,
+                tempNotif,
+                fgsType
+            )
+        }
     }
 
     private fun handleWidgetTogglePlay() {
@@ -537,6 +620,9 @@ class PlaybackService : MediaSessionService() {
             if (candidate != null) {
                 val startPosMs = if (candidate.id == resume.lastTrackId) resume.lastPositionMs else 0L
                 playTrackInternal(candidate, recordStats = true, startPositionMs = startPosMs)
+            } else {
+                stopForeground(STOP_FOREGROUND_REMOVE)
+                stopSelf()
             }
         }
     }
@@ -553,7 +639,13 @@ class PlaybackService : MediaSessionService() {
             val all = withContext(Dispatchers.IO) {
                 AppDatabase.getInstance(applicationContext).trackDao().getAllTracksOnce()
             }
-            if (all.isEmpty()) return@launch
+            if (all.isEmpty()) {
+                if (player.mediaItemCount == 0) {
+                    stopForeground(STOP_FOREGROUND_REMOVE)
+                    stopSelf()
+                }
+                return@launch
+            }
 
             val queue = manualQueueIds
             if (queue.isNotEmpty()) {
@@ -569,7 +661,13 @@ class PlaybackService : MediaSessionService() {
             }
 
             val pool = resolveOrderedPool(all)
-            if (pool.isEmpty()) return@launch
+            if (pool.isEmpty()) {
+                if (player.mediaItemCount == 0) {
+                    stopForeground(STOP_FOREGROUND_REMOVE)
+                    stopSelf()
+                }
+                return@launch
+            }
             val currentId = player.currentMediaItem?.mediaId ?: latestSnapshot?.trackId
 
             if (shuffleEnabled && pool.size > 1) {
@@ -605,7 +703,13 @@ class PlaybackService : MediaSessionService() {
                 AppDatabase.getInstance(applicationContext).trackDao().getAllTracksOnce()
             }
             val pool = resolveOrderedPool(all)
-            if (pool.isEmpty()) return@launch
+            if (pool.isEmpty()) {
+                if (player.mediaItemCount == 0) {
+                    stopForeground(STOP_FOREGROUND_REMOVE)
+                    stopSelf()
+                }
+                return@launch
+            }
             val currentId = player.currentMediaItem?.mediaId ?: latestSnapshot?.trackId
             val currentIdx = pool.indexOfFirst { it.id == currentId }
             val prevIdx = if (currentIdx > 0) currentIdx - 1 else pool.lastIndex
@@ -627,7 +731,13 @@ class PlaybackService : MediaSessionService() {
         startPositionMs: Long = 0L
     ) {
         val player = exoPlayer ?: return
-        val mediaUri = resolvePlayableUri(track.audioFilePath) ?: return
+        val mediaUri = resolvePlayableUri(track.audioFilePath) ?: run {
+            if (player.mediaItemCount == 0) {
+                stopForeground(STOP_FOREGROUND_REMOVE)
+                stopSelf()
+            }
+            return
+        }
         val artworkUri = track.coverFilePath?.let { path ->
             when {
                 path.startsWith("content://") || path.startsWith("file://") -> Uri.parse(path)
@@ -659,6 +769,7 @@ class PlaybackService : MediaSessionService() {
         player.play()
         updateSnapshot(track, isPlaying = true)
         updateSessionCustomLayout(track.isFavorite)
+        mediaSession?.let { onUpdateNotification(it, true) }
         persistCurrentCheckpoint(trackIdOverride = track.id, posMsOverride = safeStartMs)
 
         if (recordStats) {
