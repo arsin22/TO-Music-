@@ -134,6 +134,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     private var seekPollingHoldUntilMs: Long = 0L
     @Volatile
     private var lastCheckpointSaveElapsedMs: Long = 0L
+    @Volatile
+    private var pendingExternalOpen: Boolean = false
     private var holdWasPlaying: Boolean = false
     private var holdOriginalRate: Float = 1f
 
@@ -465,7 +467,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                     liveController.isConnected &&
                     liveController.currentMediaItem != null
 
-                if (loaded.isNotEmpty() && !hasLiveMediaItem) {
+                if (loaded.isNotEmpty() && !hasLiveMediaItem && !pendingExternalOpen) {
                     val savedTrack = resume.lastTrackId?.let { id -> loaded.firstOrNull { it.id == id } }
                     val candidate = savedTrack
                         ?: loaded.sortedByDescending { it.lastPlayedAt ?: 0L }.firstOrNull()
@@ -1297,6 +1299,46 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 }
             } catch (_: Throwable) {
                 showNotice(if (isFa) "افزودن فایل‌ها با خطا مواجه شد." else "Failed to import some files.")
+            } finally {
+                _isImporting.value = false
+            }
+        }
+    }
+
+    fun openExternalAudioUri(uri: Uri, expandPlayerSheet: Boolean) {
+        pendingExternalOpen = true
+        val isFa = isFaNow()
+        viewModelScope.launch {
+            _isImporting.value = true
+            try {
+                val track = repository.resolveOrImportExternalAudio(uri, isFa)
+                if (track == null) {
+                    pendingExternalOpen = false
+                    showNotice(
+                        if (isFa) "امکان باز کردن این فایل صوتی وجود ندارد."
+                        else "Unable to open this audio file."
+                    )
+                    return@launch
+                }
+                _isSelectionMode.value = false
+                _selectedIds.value = emptySet()
+                _selectedAlbum.value = null
+                _selectedArtist.value = null
+                _libraryTab.value = LibraryTab.ALL
+                loadAndPlayTrack(track, shouldPlay = true)
+                if (expandPlayerSheet) {
+                    _isMobileSheetOpen.value = true
+                }
+                showNotice(
+                    if (isFa) "در حال پخش: ${track.title}"
+                    else "Now playing: ${track.title}"
+                )
+            } catch (_: Throwable) {
+                pendingExternalOpen = false
+                showNotice(
+                    if (isFa) "خطا در باز کردن فایل صوتی."
+                    else "Failed to open audio file."
+                )
             } finally {
                 _isImporting.value = false
             }

@@ -50,6 +50,12 @@ class MusicRepository(
     private val coversDir = File(context.filesDir, "covers").apply { mkdirs() }
 
     private val audioExtensions = setOf("mp3", "wav", "ogg", "m4a", "aac", "flac", "webm", "opus")
+    private val extraAudioMimes = setOf(
+        "application/ogg",
+        "application/x-ogg",
+        "application/x-flac",
+        "application/itunes"
+    )
     private val paletteHues = listOf(198, 218, 238, 258, 280, 174)
 
     val allTracksFlow: Flow<List<TrackEntity>> = trackDao.getAllTracks()
@@ -361,6 +367,83 @@ class MusicRepository(
         imported
     }
 
+    suspend fun resolveOrImportExternalAudio(uri: Uri, isFa: Boolean): TrackEntity? = withContext(Dispatchers.IO) {
+        val uriString = uri.toString()
+        val existing = trackDao.getAllTracksOnce()
+
+        val exactMatch = existing.firstOrNull { it.audioFilePath == uriString }
+        if (exactMatch != null && isTrackSourceReadable(exactMatch)) {
+            return@withContext exactMatch
+        }
+
+        val (displayName, resolvedSize) = resolveDisplayNameAndSize(uri)
+        if (!displayName.isNullOrBlank() && resolvedSize > 0L) {
+            val matchedByFile = existing.firstOrNull { track ->
+                track.fileName.equals(displayName, ignoreCase = true) &&
+                    abs(track.sizeBytes - resolvedSize) <= 512L &&
+                    isTrackSourceReadable(track)
+            }
+            if (matchedByFile != null) {
+                return@withContext matchedByFile
+            }
+        }
+
+        val effectiveName = displayName?.takeIf { it.isNotBlank() }
+            ?: uri.lastPathSegment?.substringAfterLast('/')?.takeIf { it.isNotBlank() }
+            ?: "track_${System.currentTimeMillis()}.mp3"
+        val mimeType = context.contentResolver.getType(uri).orEmpty().lowercase()
+        val ext = effectiveName.substringAfterLast('.', "").lowercase()
+        val looksLikeAudio = mimeType.startsWith("audio/") ||
+            mimeType in extraAudioMimes ||
+            ext in audioExtensions ||
+            probeIsAudioUri(uri)
+
+        if (!looksLikeAudio) return@withContext null
+
+        val safeExt = ext.takeIf { it in audioExtensions } ?: when (mimeType) {
+            "audio/wav", "audio/x-wav" -> "wav"
+            "audio/ogg", "application/ogg", "application/x-ogg" -> "ogg"
+            "audio/mp4", "audio/m4a" -> "m4a"
+            "audio/aac" -> "aac"
+            "audio/flac", "application/x-flac" -> "flac"
+            "audio/opus" -> "opus"
+            "audio/webm" -> "webm"
+            else -> "mp3"
+        }
+
+        val id = generateTrackId(0L)
+        val outFile = File(tracksDir, "$id.$safeExt")
+        val copied = runCatching {
+            val input = context.contentResolver.openInputStream(uri)
+                ?: uri.path?.takeIf { uri.scheme == "file" }?.let { path ->
+                    File(path).takeIf { it.exists() && it.canRead() }?.inputStream()
+                }
+            input?.use { src ->
+                FileOutputStream(outFile).use { dst ->
+                    src.copyTo(dst)
+                }
+                true
+            } ?: false
+        }.getOrDefault(false)
+
+        if (!copied || !outFile.exists() || outFile.length() == 0L) {
+            runCatching { outFile.delete() }
+            return@withContext null
+        }
+
+        val entity = buildTrackFromFile(
+            id = id,
+            fileName = effectiveName,
+            audioFile = outFile,
+            mimeType = guessMimeType(effectiveName, mimeType),
+            indexOffset = 0L,
+            isFa = isFa
+        )
+        trackDao.insertTracks(listOf(entity))
+        preferences.setSeeded(true)
+        entity
+    }
+
     suspend fun deleteTracks(ids: List<String>) = withContext(Dispatchers.IO) {
         if (ids.isEmpty()) return@withContext
         val targets = trackDao.getTracksByIds(ids)
@@ -477,14 +560,71 @@ class MusicRepository(
     }
 
     private fun resolveDisplayName(uri: Uri): String? {
-        context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
-            ?.use { cursor ->
+        return resolveDisplayNameAndSize(uri).first
+    }
+
+    private fun resolveDisplayNameAndSize(uri: Uri): Pair<String?, Long> {
+        var name: String? = null
+        var size = -1L
+        runCatching {
+            context.contentResolver.query(
+                uri,
+                arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE),
+                null,
+                null,
+                null
+            )?.use { cursor ->
                 if (cursor.moveToFirst()) {
-                    val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                    if (idx >= 0) return cursor.getString(idx)
+                    val nameIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    if (nameIdx >= 0 && !cursor.isNull(nameIdx)) {
+                        name = cursor.getString(nameIdx)
+                    }
+                    val sizeIdx = cursor.getColumnIndex(OpenableColumns.SIZE)
+                    if (sizeIdx >= 0 && !cursor.isNull(sizeIdx)) {
+                        size = cursor.getLong(sizeIdx)
+                    }
                 }
             }
-        return uri.lastPathSegment?.substringAfterLast('/')
+        }
+        if (name.isNullOrBlank()) {
+            name = uri.lastPathSegment?.substringAfterLast('/')
+        }
+        if (size <= 0L && uri.scheme == "file") {
+            uri.path?.let { path ->
+                val file = File(path)
+                if (file.exists()) {
+                    size = file.length()
+                }
+            }
+        }
+        return name to size
+    }
+
+    private fun isTrackSourceReadable(track: TrackEntity): Boolean {
+        val path = track.audioFilePath
+        return if (path.startsWith("content://") || path.startsWith("file://")) {
+            runCatching {
+                context.contentResolver.openAssetFileDescriptor(Uri.parse(path), "r")?.use { true } ?: false
+            }.getOrDefault(false)
+        } else {
+            val file = File(path)
+            file.exists() && file.canRead()
+        }
+    }
+
+    private fun probeIsAudioUri(uri: Uri): Boolean {
+        val retriever = MediaMetadataRetriever()
+        return try {
+            retriever.setDataSource(context, uri)
+            val hasAudio = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_AUDIO)
+            val hasVideo = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_VIDEO)
+            val mime = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_MIMETYPE).orEmpty().lowercase()
+            hasAudio != null && hasVideo == null || mime.startsWith("audio/")
+        } catch (_: Throwable) {
+            false
+        } finally {
+            runCatching { retriever.release() }
+        }
     }
 
     private fun guessMimeType(fileName: String, fallback: String?): String {

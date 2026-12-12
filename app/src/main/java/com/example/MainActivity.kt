@@ -123,6 +123,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import androidx.core.content.IntentCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -157,9 +158,14 @@ import com.example.ui.theme.ToMusicTheme
 import com.example.ui.theme.resolveIsDarkTheme
 
 class MainActivity : ComponentActivity() {
+    private var externalAudioRequest by mutableStateOf<Pair<Long, Uri>?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        if (savedInstanceState == null) {
+            dispatchIncomingAudioIntent(intent)
+        }
         setContent {
             val viewModel: PlayerViewModel = viewModel()
             val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -190,16 +196,45 @@ class MainActivity : ComponentActivity() {
                     LocalAppHaptics provides appHaptics,
                     LocalReduceMotion provides state.reduceMotion
                 ) {
-                    ToMusicApp(viewModel = viewModel)
+                    ToMusicApp(
+                        viewModel = viewModel,
+                        externalAudioRequest = externalAudioRequest,
+                        onConsumeExternalAudio = { externalAudioRequest = null }
+                    )
                 }
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        dispatchIncomingAudioIntent(intent)
+    }
+
+    private fun dispatchIncomingAudioIntent(incoming: Intent?) {
+        val uri = extractExternalAudioUri(incoming) ?: return
+        externalAudioRequest = System.nanoTime() to uri
+    }
+
+    private fun extractExternalAudioUri(incoming: Intent?): Uri? {
+        if (incoming == null) return null
+        return when (incoming.action) {
+            Intent.ACTION_VIEW -> incoming.data ?: incoming.clipData?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.uri
+            Intent.ACTION_SEND -> {
+                IntentCompat.getParcelableExtra(incoming, Intent.EXTRA_STREAM, Uri::class.java)
+                    ?: incoming.clipData?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.uri
+            }
+            else -> null
         }
     }
 }
 
 @Composable
 fun ToMusicApp(
-    viewModel: PlayerViewModel
+    viewModel: PlayerViewModel,
+    externalAudioRequest: Pair<Long, Uri>? = null,
+    onConsumeExternalAudio: () -> Unit = {}
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val colors = LocalAppColors.current
@@ -212,6 +247,15 @@ fun ToMusicApp(
     var isControlsExpanded by remember { mutableStateOf(false) }
     var isAppInForeground by remember { mutableStateOf(true) }
     var isTwoPaneLayout by remember { mutableStateOf(false) }
+
+    LaunchedEffect(externalAudioRequest) {
+        val request = externalAudioRequest ?: return@LaunchedEffect
+        viewModel.openExternalAudioUri(
+            uri = request.second,
+            expandPlayerSheet = !isTwoPaneLayout
+        )
+        onConsumeExternalAudio()
+    }
 
     // Runtime permission launcher for audio discovery + optional notification permission (API 33+)
     val permissionsLauncher = rememberLauncherForActivityResult(
