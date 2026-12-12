@@ -22,6 +22,28 @@ enum class NotificationStyle {
     CUSTOM_CAPSULE
 }
 
+enum class AppContentMode(val labelFa: String, val labelEn: String) {
+    OFFLINE("آفلاین", "Offline"),
+    ONLINE("آنلاین", "Online");
+
+    fun label(isFa: Boolean): String = if (isFa) labelFa else labelEn
+}
+
+enum class OnlineExploreTab(val labelFa: String, val labelEn: String) {
+    MUSIC("موزیک آنلاین", "Online Music"),
+    RADIO("رادیو زنده", "Live Radio");
+
+    fun label(isFa: Boolean): String = if (isFa) labelFa else labelEn
+}
+
+enum class VocalIsolationMode(val labelFa: String, val labelEn: String) {
+    NORMAL("عادی", "Normal"),
+    KARAOKE_INSTRUMENTAL("حذف خواننده", "Instrumental"),
+    VOCAL_FOCUS("فقط خواننده", "Vocals");
+
+    fun label(isFa: Boolean): String = if (isFa) labelFa else labelEn
+}
+
 enum class RepeatMode {
     OFF,
     ALL,
@@ -93,7 +115,91 @@ data class TrackEntity(
     val playCount: Int = 0,
     val plainLyrics: String? = null,
     val syncedLyrics: String? = null
-)
+) {
+    val isOnlineSource: Boolean get() = id.startsWith("online_")
+    val isLiveRadio: Boolean get() = id.startsWith("online_radio_")
+}
+
+@Immutable
+data class OnlineTrack(
+    val audiusId: String,
+    val title: String,
+    val artist: String,
+    val genre: String,
+    val durationSec: Double,
+    val artworkUrl: String?,
+    val streamUrl: String,
+    val playCount: Long,
+    val accentHue: Int
+) {
+    val id: String get() = "online_audius_$audiusId"
+
+    fun toTrackEntity(): TrackEntity {
+        val safeTitle = title.replace(Regex("[\\\\/:*?\"<>|]"), "_").take(48).ifBlank { audiusId }
+        return TrackEntity(
+            id = id,
+            title = title,
+            artist = artist,
+            album = genre.ifBlank { "Audius" },
+            durationSec = durationSec.coerceAtLeast(1.0),
+            fileName = "$safeTitle.mp3",
+            mimeType = "audio/mpeg",
+            sizeBytes = 0L,
+            addedAt = System.currentTimeMillis(),
+            audioFilePath = streamUrl,
+            coverFilePath = artworkUrl,
+            accentHue = accentHue,
+            isDemo = false
+        )
+    }
+}
+
+@Immutable
+data class RadioStation(
+    val stationUuid: String,
+    val name: String,
+    val country: String,
+    val tags: String,
+    val codec: String,
+    val bitrate: Int,
+    val streamUrl: String,
+    val faviconUrl: String?,
+    val votes: Int,
+    val accentHue: Int
+) {
+    val id: String get() = "online_radio_$stationUuid"
+
+    fun toTrackEntity(): TrackEntity {
+        val subtitle = buildString {
+            if (country.isNotBlank()) append(country)
+            if (bitrate > 0) {
+                if (isNotEmpty()) append(" · ")
+                append("${bitrate}kbps")
+            }
+        }.ifBlank { "Live Radio" }
+        val tagSummary = tags.split(",")
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .take(2)
+            .joinToString(" · ")
+            .ifBlank { "Radio" }
+        return TrackEntity(
+            id = id,
+            title = name,
+            artist = subtitle,
+            album = tagSummary,
+            durationSec = 0.0,
+            fileName = "${name.take(36)}.mp3",
+            mimeType = "audio/mpeg",
+            sizeBytes = 0L,
+            addedAt = System.currentTimeMillis(),
+            audioFilePath = streamUrl,
+            coverFilePath = faviconUrl,
+            accentHue = accentHue,
+            isDemo = false
+        )
+    }
+}
 
 @Immutable
 data class AlbumGroup(

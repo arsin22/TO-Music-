@@ -19,16 +19,22 @@ import com.example.audio.PlaybackService
 import com.example.data.local.AppDatabase
 import com.example.data.local.PlayerPreferences
 import com.example.data.model.AlbumGroup
+import com.example.data.model.AppContentMode
 import com.example.data.model.AppLanguage
 import com.example.data.model.AppThemeMode
 import com.example.data.model.ArtistGroup
 import com.example.data.model.EqPreset
 import com.example.data.model.LibraryTab
 import com.example.data.model.NotificationStyle
+import com.example.data.model.OnlineExploreTab
+import com.example.data.model.OnlineTrack
+import com.example.data.model.RadioStation
 import com.example.data.model.RepeatMode
 import com.example.data.model.SortMode
 import com.example.data.model.TrackEntity
+import com.example.data.model.VocalIsolationMode
 import com.example.data.repository.MusicRepository
+import com.example.data.repository.OnlineMusicRepository
 import com.example.ui.theme.resolveIsPersian
 import com.example.widget.ToMusicWidgetProvider
 import com.google.common.util.concurrent.ListenableFuture
@@ -54,6 +60,19 @@ import java.io.File
 data class PlaybackProgress(
     val currentTimeSec: Double = 0.0,
     val durationSec: Double = 0.0
+)
+
+data class OnlineExploreUiState(
+    val contentMode: AppContentMode = AppContentMode.OFFLINE,
+    val onlineTab: OnlineExploreTab = OnlineExploreTab.MUSIC,
+    val searchQuery: String = "",
+    val radioCategory: String = "persian",
+    val musicTracks: List<OnlineTrack> = emptyList(),
+    val radioStations: List<RadioStation> = emptyList(),
+    val isLoading: Boolean = false,
+    val errorMessage: String? = null,
+    val downloadingAudiusIds: Set<String> = emptySet(),
+    val downloadedAudiusIds: Set<String> = emptySet()
 )
 
 data class PlayerUiState(
@@ -100,6 +119,8 @@ data class PlayerUiState(
     val playbackRate: Float = 1f,
     val fastScrubSpeed: Float = 2.0f,
     val holdScrubDirection: Int = 0,
+    val vocalIsolationMode: VocalIsolationMode = VocalIsolationMode.NORMAL,
+    val onlineState: OnlineExploreUiState = OnlineExploreUiState(),
     val showLyricsModal: Boolean = false,
     val showRingtoneModal: Boolean = false,
     val showEqModal: Boolean = false,
@@ -113,6 +134,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     private val database = AppDatabase.getInstance(application)
     private val preferences = PlayerPreferences(application)
     private val repository = MusicRepository(application, database.trackDao(), preferences)
+    private val onlineRepository = OnlineMusicRepository(application, database.trackDao())
     private val connectivityObserver = ConnectivityObserver(application)
 
     private var controllerFuture: ListenableFuture<MediaController>? = null
@@ -229,6 +251,20 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     private val _fastScrubSpeed = MutableStateFlow(2.0f)
     private val _holdScrubDirection = MutableStateFlow(0)
     private val _volume = MutableStateFlow(0.85f)
+    private val _vocalIsolationMode = MutableStateFlow(VocalIsolationMode.NORMAL)
+
+    private val _onlineActiveTrack = MutableStateFlow<TrackEntity?>(null)
+    private val _contentMode = MutableStateFlow(AppContentMode.OFFLINE)
+    private val _onlineTab = MutableStateFlow(OnlineExploreTab.MUSIC)
+    private val _onlineSearchQuery = MutableStateFlow("")
+    private val _radioCategory = MutableStateFlow("persian")
+    private val _onlineTracks = MutableStateFlow<List<OnlineTrack>>(emptyList())
+    private val _radioStations = MutableStateFlow<List<RadioStation>>(emptyList())
+    private val _isOnlineLoading = MutableStateFlow(false)
+    private val _onlineError = MutableStateFlow<String?>(null)
+    private val _downloadingAudiusIds = MutableStateFlow<Set<String>>(emptySet())
+    private var onlineFetchJob: Job? = null
+    private var onlineSearchDebounceJob: Job? = null
 
     private val playbackControlFlow = combine(
         _activeTrackId,
@@ -316,12 +352,42 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         )
     }
 
+    private val onlineCombineFlow1 = combine(
+        _contentMode,
+        _onlineTab,
+        _onlineSearchQuery,
+        _radioCategory,
+        _onlineTracks
+    ) { mode, tab, query, radioCat, tracks ->
+        listOf(mode, tab, query, radioCat, tracks)
+    }
+
+    private val onlineCombineFlow2 = combine(
+        _radioStations,
+        _isOnlineLoading,
+        _onlineError,
+        _downloadingAudiusIds,
+        _vocalIsolationMode
+    ) { stations, loading, err, downloading, vocal ->
+        listOf(stations, loading, err, downloading, vocal)
+    }
+
+    private val combinedOnlineAndVocalFlow = combine(
+        onlineCombineFlow1,
+        onlineCombineFlow2,
+        _onlineActiveTrack
+    ) { p1, p2, onlineActive ->
+        Triple(p1, p2, onlineActive)
+    }
+
     val uiState: StateFlow<PlayerUiState> = combine(
         repository.allTracksFlow,
         playbackControlFlow,
         libraryFilterFlow,
-        uiMetaFlow
-    ) { tracks, playback, filter, meta ->
+        uiMetaFlow,
+        combinedOnlineAndVocalFlow
+    ) { tracks, playback, filter, meta, onlineTriple ->
+        val (o1, o2, onlineActive) = onlineTriple
         val isFa = resolveIsPersian(meta.appLanguage)
         val filtered = filterAndSortTracks(tracks, filter, isFa)
         val albums = if (filter.libraryTab == LibraryTab.ALBUMS) {
@@ -334,23 +400,77 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         } else {
             emptyList()
         }
-        val activeTrack = tracks.firstOrNull { it.id == playback.activeTrackId }
-        val modalTrack = tracks.firstOrNull { it.id == meta.modalTrackId } ?: activeTrack
-        val upNext = buildUpNext(activeTrack, tracks, filtered, playback.manualQueueIds)
 
+        val vocalMode = o2[4] as VocalIsolationMode
+        @Suppress("UNCHECKED_CAST")
+        val onlineTracksList = o1[4] as List<OnlineTrack>
+        @Suppress("UNCHECKED_CAST")
+        val radioStationsList = o2[0] as List<RadioStation>
+        val onlineActiveMatch = onlineActive?.takeIf { it.id == playback.activeTrackId }
+        val activeTrack = tracks.firstOrNull { it.id == playback.activeTrackId } ?: onlineActiveMatch
+        val modalTrack = tracks.firstOrNull { it.id == meta.modalTrackId }
+            ?: onlineActive?.takeIf { it.id == meta.modalTrackId }
+            ?: activeTrack
+
+        val isPlayingOnline = activeTrack?.isOnlineSource == true
         val servicePool = filtered.ifEmpty { tracks }
-        val activePoolIndex = activeTrack?.let { act -> servicePool.indexOfFirst { it.id == act.id } } ?: -1
-        val prevTrack = if (activePoolIndex >= 0 && servicePool.size > 1) {
-            servicePool[(activePoolIndex - 1 + servicePool.size) % servicePool.size]
-        } else null
-        val nextTrack = upNext.firstOrNull() ?: if (activePoolIndex >= 0 && servicePool.size > 1) {
-            servicePool[(activePoolIndex + 1) % servicePool.size]
-        } else null
+        val onlinePool: List<TrackEntity> = when {
+            activeTrack?.isLiveRadio == true && radioStationsList.isNotEmpty() -> radioStationsList.map { it.toTrackEntity() }
+            isPlayingOnline && onlineTracksList.isNotEmpty() -> onlineTracksList.map { it.toTrackEntity() }
+            else -> emptyList()
+        }
+
+        val upNext: List<TrackEntity>
+        val prevTrack: TrackEntity?
+        val nextTrack: TrackEntity?
+        if (isPlayingOnline && onlinePool.isNotEmpty()) {
+            val activeIdx = activeTrack?.let { act -> onlinePool.indexOfFirst { it.id == act.id } } ?: -1
+            prevTrack = if (activeIdx >= 0 && onlinePool.size > 1) {
+                onlinePool[(activeIdx - 1 + onlinePool.size) % onlinePool.size]
+            } else null
+            nextTrack = if (activeIdx >= 0 && onlinePool.size > 1) {
+                onlinePool[(activeIdx + 1) % onlinePool.size]
+            } else null
+            upNext = if (activeIdx >= 0) {
+                (onlinePool.drop(activeIdx + 1) + onlinePool.take(activeIdx)).take(9)
+            } else onlinePool.take(9)
+        } else {
+            upNext = buildUpNext(activeTrack, tracks, filtered, playback.manualQueueIds)
+            val activePoolIndex = activeTrack?.let { act -> servicePool.indexOfFirst { it.id == act.id } } ?: -1
+            prevTrack = if (activePoolIndex >= 0 && servicePool.size > 1) {
+                servicePool[(activePoolIndex - 1 + servicePool.size) % servicePool.size]
+            } else null
+            nextTrack = upNext.firstOrNull() ?: if (activePoolIndex >= 0 && servicePool.size > 1) {
+                servicePool[(activePoolIndex + 1) % servicePool.size]
+            } else null
+        }
 
         PlaybackService.orderedPoolIds = servicePool.map { it.id }
         PlaybackService.manualQueueIds = playback.manualQueueIds
         PlaybackService.shuffleEnabled = playback.shuffle
         PlaybackService.repeatModeSetting = playback.repeatMode
+        if (onlinePool.isNotEmpty()) {
+            PlaybackService.onlinePoolTracks = onlinePool
+        }
+
+        val downloadedIds = tracks
+            .filter { it.id.startsWith("dl_audius_") }
+            .map { it.id.removePrefix("dl_audius_") }
+            .toSet()
+
+        @Suppress("UNCHECKED_CAST")
+        val onlineUi = OnlineExploreUiState(
+            contentMode = o1[0] as AppContentMode,
+            onlineTab = o1[1] as OnlineExploreTab,
+            searchQuery = o1[2] as String,
+            radioCategory = o1[3] as String,
+            musicTracks = onlineTracksList,
+            radioStations = radioStationsList,
+            isLoading = o2[1] as Boolean,
+            errorMessage = o2[2] as String?,
+            downloadingAudiusIds = o2[3] as Set<String>,
+            downloadedAudiusIds = downloadedIds
+        )
 
         PlayerUiState(
             allTracks = tracks,
@@ -396,6 +516,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             playbackRate = meta.playbackRate,
             fastScrubSpeed = meta.fastScrubSpeed,
             holdScrubDirection = meta.holdScrubDirection,
+            vocalIsolationMode = vocalMode,
+            onlineState = onlineUi,
             showLyricsModal = meta.showLyrics,
             showRingtoneModal = meta.showRingtone,
             showEqModal = meta.showEq,
@@ -432,6 +554,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 _playbackRate.value = eqPrefs.playbackRate
                 _volume.value = eqPrefs.volume
                 _fastScrubSpeed.value = eqPrefs.fastScrubSpeed
+                _vocalIsolationMode.value = eqPrefs.vocalIsolationMode
+                PlaybackService.vocalIsolationMode = eqPrefs.vocalIsolationMode
 
                 val appearance = preferences.appearanceSettingsFlow.first()
                 _themeMode.value = appearance.themeMode
@@ -750,7 +874,17 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
                     override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                         mediaItem?.mediaId?.let { id ->
-                            if (id.isNotEmpty()) _activeTrackId.value = id
+                            if (id.isNotEmpty()) {
+                                _activeTrackId.value = id
+                                if (id.startsWith("online_")) {
+                                    val poolMatch = PlaybackService.onlinePoolTracks.firstOrNull { it.id == id }
+                                        ?: PlaybackService.activeOnlineTrack?.takeIf { it.id == id }
+                                    if (poolMatch != null) {
+                                        _onlineActiveTrack.value = poolMatch
+                                        PlaybackService.activeOnlineTrack = poolMatch
+                                    }
+                                }
+                            }
                         }
                     }
                 })
@@ -841,7 +975,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     private fun persistCheckpoint(trackId: String?, positionMs: Long) {
-        if (trackId.isNullOrBlank()) return
+        if (trackId.isNullOrBlank() || trackId.startsWith("online_")) return
         val safePos = positionMs.coerceAtLeast(0L)
         lastCheckpointSaveElapsedMs = SystemClock.elapsedRealtime()
         persistScope.launch {
@@ -869,30 +1003,36 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         shouldPlay: Boolean,
         initialPositionMs: Long = 0L
     ) {
+        val isOnlineStream = track.audioFilePath.startsWith("http://") ||
+            track.audioFilePath.startsWith("https://")
         val isUriPath = track.audioFilePath.startsWith("content://") || track.audioFilePath.startsWith("file://")
-        val mediaUri: Uri = if (isUriPath) {
-            val parsed = Uri.parse(track.audioFilePath)
-            val accessible = runCatching {
-                getApplication<Application>().contentResolver.openAssetFileDescriptor(parsed, "r")?.use { true } ?: false
-            }.getOrDefault(false)
-            if (!accessible) {
-                showNotice(
-                    if (isFaNow()) "فایل صوتی این قطعه روی گوشی پیدا نشد."
-                    else "Audio file could not be accessed on device."
-                )
-                return
+        val mediaUri: Uri = when {
+            isOnlineStream -> Uri.parse(track.audioFilePath)
+            isUriPath -> {
+                val parsed = Uri.parse(track.audioFilePath)
+                val accessible = runCatching {
+                    getApplication<Application>().contentResolver.openAssetFileDescriptor(parsed, "r")?.use { true } ?: false
+                }.getOrDefault(false)
+                if (!accessible) {
+                    showNotice(
+                        if (isFaNow()) "فایل صوتی این قطعه روی گوشی پیدا نشد."
+                        else "Audio file could not be accessed on device."
+                    )
+                    return
+                }
+                parsed
             }
-            parsed
-        } else {
-            val file = File(track.audioFilePath)
-            if (!file.exists()) {
-                showNotice(
-                    if (isFaNow()) "فایل صوتی این قطعه در حافظه پیدا نشد."
-                    else "Audio file was not found in storage."
-                )
-                return
+            else -> {
+                val file = File(track.audioFilePath)
+                if (!file.exists()) {
+                    showNotice(
+                        if (isFaNow()) "فایل صوتی این قطعه در حافظه پیدا نشد."
+                        else "Audio file was not found in storage."
+                    )
+                    return
+                }
+                Uri.fromFile(file)
             }
-            Uri.fromFile(file)
         }
 
         val maxPosMs = ((track.durationSec * 1000.0).toLong() - 500L).coerceAtLeast(0L)
@@ -902,13 +1042,21 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             initialPositionMs.coerceAtLeast(0L)
         }
 
+        if (track.isOnlineSource) {
+            _onlineActiveTrack.value = track
+            PlaybackService.activeOnlineTrack = track
+        } else {
+            _onlineActiveTrack.value = null
+            PlaybackService.activeOnlineTrack = null
+        }
         _activeTrackId.value = track.id
         _playbackProgress.value = PlaybackProgress(safeStartMs / 1000.0, track.durationSec)
         persistCheckpoint(track.id, safeStartMs)
 
         val artworkUri: Uri? = track.coverFilePath?.let { path ->
             when {
-                path.startsWith("content://") || path.startsWith("file://") -> Uri.parse(path)
+                path.startsWith("http://") || path.startsWith("https://") ||
+                    path.startsWith("content://") || path.startsWith("file://") -> Uri.parse(path)
                 else -> File(path).takeIf { it.exists() }?.let { Uri.fromFile(it) }
             }
         }
@@ -936,10 +1084,12 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 _isPlaying.value = true
                 startPositionPolling()
 
-                val playedAt = System.currentTimeMillis()
-                val nextCount = track.playCount + 1
-                viewModelScope.launch {
-                    repository.recordPlayback(track.id, playedAt, nextCount)
+                if (!track.isOnlineSource) {
+                    val playedAt = System.currentTimeMillis()
+                    val nextCount = track.playCount + 1
+                    viewModelScope.launch {
+                        repository.recordPlayback(track.id, playedAt, nextCount)
+                    }
                 }
             } else {
                 controller.pause()
@@ -1011,6 +1161,28 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             return
         }
 
+        val activeOnline = state.activeTrack?.takeIf { it.isOnlineSource }
+        if (activeOnline != null && PlaybackService.onlinePoolTracks.isNotEmpty()) {
+            val onlinePool = PlaybackService.onlinePoolTracks
+            val currentIdx = onlinePool.indexOfFirst { it.id == activeOnline.id }
+            val isLast = currentIdx == onlinePool.lastIndex
+            if (fromTrackEnded && isLast && _repeatMode.value == RepeatMode.OFF) {
+                _isPlaying.value = false
+                _playbackProgress.value = _playbackProgress.value.copy(currentTimeSec = 0.0)
+                controller?.pause()
+                controller?.seekTo(0L)
+                return
+            }
+            val nextTrack = if (_shuffle.value && onlinePool.size > 1) {
+                onlinePool.filter { it.id != activeOnline.id }.randomOrNull() ?: onlinePool.first()
+            } else {
+                val nextIdx = if (currentIdx >= 0) (currentIdx + 1) % onlinePool.size else 0
+                onlinePool[nextIdx]
+            }
+            loadAndPlayTrack(nextTrack, true)
+            return
+        }
+
         val queue = _manualQueueIds.value
         if (queue.isNotEmpty()) {
             val nextId = queue.first()
@@ -1051,19 +1223,32 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     fun handlePlayPrev() {
         val controller = mediaController
-        if (controller != null && controller.currentPosition > 3000L) {
+        if (controller != null && controller.currentPosition > 3000L && stateIsSeekable()) {
             controller.seekTo(0L)
             _playbackProgress.value = _playbackProgress.value.copy(currentTimeSec = 0.0)
             return
         }
 
         val state = uiState.value
+        val activeOnline = state.activeTrack?.takeIf { it.isOnlineSource }
+        if (activeOnline != null && PlaybackService.onlinePoolTracks.isNotEmpty()) {
+            val onlinePool = PlaybackService.onlinePoolTracks
+            val currentIdx = onlinePool.indexOfFirst { it.id == activeOnline.id }
+            val prevIdx = if (currentIdx > 0) currentIdx - 1 else onlinePool.lastIndex
+            loadAndPlayTrack(onlinePool[prevIdx], true)
+            return
+        }
+
         val pool = state.filteredTracks.ifEmpty { state.allTracks }
         if (pool.isEmpty()) return
 
         val currentIdx = pool.indexOfFirst { it.id == _activeTrackId.value }
         val prevIdx = if (currentIdx > 0) currentIdx - 1 else pool.lastIndex
         loadAndPlayTrack(pool[prevIdx], true)
+    }
+
+    private fun stateIsSeekable(): Boolean {
+        return uiState.value.activeTrack?.isLiveRadio != true
     }
 
     fun seekTo(seconds: Double) {
@@ -1469,7 +1654,18 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun jumpToActive() {
-        if (_activeTrackId.value == null) return
+        val activeId = _activeTrackId.value ?: return
+        if (activeId.startsWith("online_")) {
+            _contentMode.value = AppContentMode.ONLINE
+            _onlineTab.value = if (activeId.startsWith("online_radio_")) {
+                OnlineExploreTab.RADIO
+            } else {
+                OnlineExploreTab.MUSIC
+            }
+            _isMobileSheetOpen.value = false
+            return
+        }
+        _contentMode.value = AppContentMode.OFFLINE
         _libraryTab.value = LibraryTab.ALL
         _selectedAlbum.value = null
         _selectedArtist.value = null
@@ -1483,7 +1679,200 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    fun setContentMode(mode: AppContentMode) {
+        if (_contentMode.value == mode) return
+        _contentMode.value = mode
+        if (mode == AppContentMode.ONLINE) {
+            val needFetch = when (_onlineTab.value) {
+                OnlineExploreTab.MUSIC -> _onlineTracks.value.isEmpty()
+                OnlineExploreTab.RADIO -> _radioStations.value.isEmpty()
+            }
+            if (needFetch && !_isOnlineLoading.value) {
+                refreshOnlineContent()
+            }
+        }
+    }
+
+    fun setOnlineTab(tab: OnlineExploreTab) {
+        if (_onlineTab.value == tab) return
+        _onlineTab.value = tab
+        _onlineError.value = null
+        val needFetch = when (tab) {
+            OnlineExploreTab.MUSIC -> _onlineTracks.value.isEmpty() || _onlineSearchQuery.value.isNotBlank()
+            OnlineExploreTab.RADIO -> _radioStations.value.isEmpty() || _onlineSearchQuery.value.isNotBlank()
+        }
+        if (needFetch) {
+            refreshOnlineContent()
+        }
+    }
+
+    fun setOnlineSearchQuery(query: String) {
+        _onlineSearchQuery.value = query
+        onlineSearchDebounceJob?.cancel()
+        onlineSearchDebounceJob = viewModelScope.launch {
+            delay(460L)
+            refreshOnlineContent()
+        }
+    }
+
+    fun submitOnlineSearch() {
+        onlineSearchDebounceJob?.cancel()
+        refreshOnlineContent()
+    }
+
+    fun setRadioCategory(category: String) {
+        if (_radioCategory.value == category && _radioStations.value.isNotEmpty()) return
+        _radioCategory.value = category
+        _onlineTab.value = OnlineExploreTab.RADIO
+        refreshOnlineContent()
+    }
+
+    fun refreshOnlineContent() {
+        if (!connectivityObserver.isOnline.value) {
+            _isOnlineLoading.value = false
+            _onlineError.value = if (isFaNow()) {
+                "اینترنت متصل نیست."
+            } else {
+                "No internet connection."
+            }
+            return
+        }
+        onlineFetchJob?.cancel()
+        onlineFetchJob = viewModelScope.launch {
+            _isOnlineLoading.value = true
+            _onlineError.value = null
+            val tab = _onlineTab.value
+            val q = _onlineSearchQuery.value.trim()
+            try {
+                if (tab == OnlineExploreTab.MUSIC) {
+                    val tracks = if (q.isEmpty()) {
+                        onlineRepository.fetchTrendingTracks()
+                    } else {
+                        onlineRepository.searchTracks(q)
+                    }
+                    _onlineTracks.value = tracks
+                    if (PlaybackService.activeOnlineTrack?.isLiveRadio != true) {
+                        PlaybackService.onlinePoolTracks = tracks.map { it.toTrackEntity() }
+                    }
+                } else {
+                    val stations = onlineRepository.fetchRadioStations(
+                        query = q,
+                        categoryFilter = _radioCategory.value
+                    )
+                    _radioStations.value = stations
+                    if (PlaybackService.activeOnlineTrack?.isLiveRadio == true) {
+                        PlaybackService.onlinePoolTracks = stations.map { it.toTrackEntity() }
+                    }
+                }
+            } catch (_: Throwable) {
+                _onlineError.value = if (isFaNow()) {
+                    "ارتباط با سرویس آنلاین برقرار نشد. لطفاً دوباره امتحان کنید."
+                } else {
+                    "Could not reach online music service. Please try again."
+                }
+            } finally {
+                _isOnlineLoading.value = false
+            }
+        }
+    }
+
+    fun playOnlineTrack(track: OnlineTrack) {
+        if (!connectivityObserver.isOnline.value) {
+            showNotice(
+                if (isFaNow()) "برای پخش آنلاین اینترنت را وصل کنید."
+                else "Connect to the internet to stream."
+            )
+            return
+        }
+        val pool = _onlineTracks.value.map { it.toTrackEntity() }
+        PlaybackService.onlinePoolTracks = pool
+        loadAndPlayTrack(track.toTrackEntity(), shouldPlay = true)
+    }
+
+    fun playRadioStation(station: RadioStation) {
+        if (!connectivityObserver.isOnline.value) {
+            showNotice(
+                if (isFaNow()) "برای پخش رادیو زنده اینترنت را وصل کنید."
+                else "Connect to the internet to listen to live radio."
+            )
+            return
+        }
+        val pool = _radioStations.value.map { it.toTrackEntity() }
+        PlaybackService.onlinePoolTracks = pool
+        loadAndPlayTrack(station.toTrackEntity(), shouldPlay = true)
+    }
+
+    fun downloadOnlineTrack(track: OnlineTrack) {
+        val isFa = isFaNow()
+        if (!connectivityObserver.isOnline.value) {
+            showNotice(if (isFa) "برای دانلود آهنگ به اینترنت متصل شوید." else "Connect to internet to download.")
+            return
+        }
+        if (track.audiusId in _downloadingAudiusIds.value) return
+        if (uiState.value.onlineState.downloadedAudiusIds.contains(track.audiusId)) {
+            showNotice(if (isFa) "این آهنگ قبلاً در کتابخانه آفلاین ذخیره شده است." else "Already saved in your offline library.")
+            return
+        }
+        _downloadingAudiusIds.value = _downloadingAudiusIds.value + track.audiusId
+        showNotice(if (isFa) "دانلود «${track.title}» آغاز شد…" else "Downloading \"${track.title}\"…")
+        viewModelScope.launch {
+            try {
+                onlineRepository.downloadTrackToOfflineLibrary(track, isFa)
+                showNotice(
+                    if (isFa) "«${track.title}» به کتابخانه آفلاین اضافه شد."
+                    else "\"${track.title}\" saved to Offline Library."
+                )
+            } catch (_: Throwable) {
+                showNotice(
+                    if (isFa) "دانلود «${track.title}» ناموفق بود."
+                    else "Failed to download \"${track.title}\"."
+                )
+            } finally {
+                _downloadingAudiusIds.value = _downloadingAudiusIds.value - track.audiusId
+            }
+        }
+    }
+
+    fun setVocalIsolationMode(mode: VocalIsolationMode) {
+        if (_vocalIsolationMode.value == mode) return
+        _vocalIsolationMode.value = mode
+        PlaybackService.vocalIsolationMode = mode
+        viewModelScope.launch {
+            preferences.saveVocalIsolationMode(mode)
+        }
+        val controller = mediaController
+        if (controller != null && controller.isConnected) {
+            val args = Bundle().apply {
+                putString(PlaybackService.EXTRA_VOCAL_MODE, mode.name)
+            }
+            controller.sendCustomCommand(
+                SessionCommand(PlaybackService.ACTION_SET_VOCAL_MODE, Bundle.EMPTY),
+                args
+            )
+        }
+        val isFa = isFaNow()
+        showNotice(
+            when (mode) {
+                VocalIsolationMode.NORMAL -> if (isFa) "حالت صدا: عادی" else "Vocal mode: Normal"
+                VocalIsolationMode.KARAOKE_INSTRUMENTAL -> if (isFa) "صدای خواننده کاهش یافت (حالت ملودی)" else "Vocals reduced (Instrumental)"
+                VocalIsolationMode.VOCAL_FOCUS -> if (isFa) "تمرکز روی صدای خواننده فعال شد" else "Vocal focus enabled"
+            }
+        )
+    }
+
     fun toggleFavorite(id: String) {
+        if (id.startsWith("online_")) {
+            val matchedOnline = _onlineTracks.value.firstOrNull { it.id == id }
+            if (matchedOnline != null) {
+                downloadOnlineTrack(matchedOnline)
+            } else {
+                showNotice(
+                    if (isFaNow()) "این مورد در پخش زنده است؛ می‌توانید موزیک‌ها را دانلود و ذخیره کنید."
+                    else "Live streams aren't saved to offline favorites."
+                )
+            }
+            return
+        }
         val target = uiState.value.allTracks.firstOrNull { it.id == id } ?: return
         val nextFav = !target.isFavorite
         viewModelScope.launch {
@@ -1514,12 +1903,26 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun saveLyrics(trackId: String, plainLyrics: String?, syncedLyrics: String?) {
+        if (trackId.startsWith("online_")) {
+            val currentOnline = _onlineActiveTrack.value
+            if (currentOnline != null && currentOnline.id == trackId) {
+                _onlineActiveTrack.value = currentOnline.copy(
+                    plainLyrics = plainLyrics,
+                    syncedLyrics = syncedLyrics
+                )
+            }
+            return
+        }
         viewModelScope.launch {
             repository.saveLyrics(trackId, plainLyrics, syncedLyrics)
         }
     }
 
     fun saveTrackDetails(id: String, title: String, artist: String, album: String) {
+        if (id.startsWith("online_")) {
+            showNotice(if (isFaNow()) "امکان ویرایش برچسب برای پخش آنلاین وجود ندارد." else "Tag editing is available for offline tracks.")
+            return
+        }
         val isFa = isFaNow()
         viewModelScope.launch {
             repository.updateMetadata(id, title, artist, album)
@@ -1578,6 +1981,13 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun openRingtoneModal(trackId: String?) {
+        if (trackId?.startsWith("online_") == true) {
+            showNotice(
+                if (isFaNow()) "ابتدا آهنگ را دانلود کنید تا بتوانید زنگ گوشی بسازید."
+                else "Download the track first to create a ringtone."
+            )
+            return
+        }
         _modalTrackId.value = trackId
         _showRingtoneModal.value = true
     }

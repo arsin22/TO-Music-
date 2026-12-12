@@ -20,6 +20,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -45,17 +46,22 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.MyLocation
+import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
@@ -100,6 +106,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.Velocity
@@ -120,6 +127,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.audio.AudioSpectrumHolder
+import com.example.data.model.AppContentMode
 import com.example.data.model.AppThemeMode
 import com.example.data.model.LibraryTab
 import com.example.ui.PlayerViewModel
@@ -128,6 +136,7 @@ import com.example.ui.components.EditTrackModal
 import com.example.ui.components.EqualizerModal
 import com.example.ui.components.LyricsModal
 import com.example.ui.components.MobileMiniPlayer
+import com.example.ui.components.OnlineExplorePanel
 import com.example.ui.components.PlayerStage
 import com.example.ui.components.RingtoneMakerModal
 import com.example.ui.components.SettingsModal
@@ -306,12 +315,14 @@ fun ToMusicApp(
             state.selectedArtist != null ||
             state.isSelectionMode ||
             isControlsExpanded ||
-            state.searchQuery.isNotEmpty()
+            state.searchQuery.isNotEmpty() ||
+            state.onlineState.contentMode == AppContentMode.ONLINE
     ) {
         when {
             state.showSettingsModal -> viewModel.closeSettingsModal()
             state.isMobileSheetOpen -> viewModel.setMobileSheetOpen(false)
             state.isSelectionMode -> viewModel.exitSelectionMode()
+            state.onlineState.contentMode == AppContentMode.ONLINE -> viewModel.setContentMode(AppContentMode.OFFLINE)
             state.selectedAlbum != null -> viewModel.selectAlbum(null)
             state.selectedArtist != null -> viewModel.selectArtist(null)
             state.searchQuery.isNotEmpty() -> {
@@ -324,6 +335,36 @@ fun ToMusicApp(
 
     val scope = rememberCoroutineScope()
     val reduceMotion = LocalReduceMotion.current
+    val contentPagerState = rememberPagerState(
+        initialPage = if (state.onlineState.contentMode == AppContentMode.ONLINE) 1 else 0,
+        pageCount = { 2 }
+    )
+    LaunchedEffect(state.onlineState.contentMode, reduceMotion) {
+        val targetPage = if (state.onlineState.contentMode == AppContentMode.ONLINE) 1 else 0
+        if (contentPagerState.currentPage != targetPage) {
+            if (reduceMotion) {
+                contentPagerState.scrollToPage(targetPage)
+            } else {
+                contentPagerState.animateScrollToPage(
+                    page = targetPage,
+                    animationSpec = spring(
+                        dampingRatio = 0.84f,
+                        stiffness = 380f
+                    )
+                )
+            }
+        }
+    }
+    LaunchedEffect(contentPagerState.settledPage) {
+        val settledMode = if (contentPagerState.settledPage == 1) {
+            AppContentMode.ONLINE
+        } else {
+            AppContentMode.OFFLINE
+        }
+        if (settledMode != state.onlineState.contentMode) {
+            viewModel.setContentMode(settledMode)
+        }
+    }
     val expandProgress = remember { Animatable(if (state.isMobileSheetOpen) 1f else 0f) }
 
     var rootTopLeft by remember { mutableStateOf(Offset.Zero) }
@@ -600,54 +641,59 @@ fun ToMusicApp(
                     }
                     .statusBarsPadding()
             ) {
-                // Ultra-clean Compact Native Top Bar (Brand + optional active-filter hint + Single Controls Toggle)
+                // Ultra-clean Compact Native Top Bar (Brand + Animated Offline/Online Capsule + Controls Toggle)
+                val isOfflineMode = state.onlineState.contentMode == AppContentMode.OFFLINE
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(54.dp)
-                        .padding(horizontal = 16.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                        .padding(horizontal = 14.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier.weight(1f)
                     ) {
                         CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                             Text(
                                 text = s.brandName,
-                                fontSize = 20.sp,
+                                fontSize = 18.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = colors.textStrong
+                                color = colors.textStrong,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
 
-                        AnimatedVisibility(visible = state.isScanningDevice) {
+                        AnimatedVisibility(visible = isOfflineMode && state.isScanningDevice) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
                                 modifier = Modifier
                                     .clip(CircleShape)
                                     .background(colors.glassSurfaceElevated)
-                                    .padding(horizontal = 10.dp, vertical = 4.dp)
+                                    .padding(horizontal = 8.dp, vertical = 4.dp)
                             ) {
                                 CircularProgressIndicator(
-                                    modifier = Modifier.size(12.dp),
+                                    modifier = Modifier.size(11.dp),
                                     strokeWidth = 1.8.dp,
                                     color = colors.accentSkyText
                                 )
                                 Text(
                                     text = s.scanningLibrary,
-                                    fontSize = 11.sp,
-                                    color = colors.textMuted
+                                    fontSize = 10.sp,
+                                    color = colors.textMuted,
+                                    maxLines = 1
                                 )
                             }
                         }
 
-                        val hasActiveFilter = !isControlsExpanded &&
+                        val hasActiveFilter = isOfflineMode &&
+                            !isControlsExpanded &&
                             (state.libraryTab != LibraryTab.ALL || state.searchQuery.isNotEmpty())
-                        AnimatedVisibility(visible = hasActiveFilter) {
+                        AnimatedVisibility(visible = hasActiveFilter && !state.isScanningDevice) {
                             val badgeLabel = if (state.searchQuery.isNotEmpty()) {
                                 state.searchQuery
                             } else {
@@ -655,18 +701,87 @@ fun ToMusicApp(
                             }
                             Text(
                                 text = badgeLabel,
-                                fontSize = 11.sp,
+                                fontSize = 10.sp,
                                 fontWeight = FontWeight.Medium,
                                 color = colors.textStrong,
                                 maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier
+                                    .widthIn(max = 84.dp)
                                     .liquidGlass(shape = CircleShape, elevated = true, selected = true)
                                     .clickable {
                                         haptics.tap()
                                         isControlsExpanded = true
                                     }
-                                    .padding(horizontal = 10.dp, vertical = 4.dp)
+                                    .padding(horizontal = 9.dp, vertical = 4.dp)
                             )
+                        }
+                    }
+
+                    // Animated Liquid Glass Offline <-> Online Capsule Switcher
+                    BoxWithConstraints(
+                        modifier = Modifier
+                            .width(152.dp)
+                            .height(40.dp)
+                            .liquidGlass(shape = CircleShape, elevated = true)
+                            .padding(3.dp)
+                    ) {
+                        val halfW = (maxWidth / 2f).coerceAtLeast(1.dp)
+                        val slideOffset by animateDpAsState(
+                            targetValue = if (isOfflineMode) 0.dp else halfW,
+                            animationSpec = if (reduceMotion) tween(140) else spring(
+                                dampingRatio = 0.78f,
+                                stiffness = 430f
+                            ),
+                            label = "content_mode_pill_offset"
+                        )
+                        Box(
+                            modifier = Modifier
+                                .offset(x = slideOffset)
+                                .width(halfW)
+                                .fillMaxHeight()
+                                .liquidGlass(shape = CircleShape, elevated = true, selected = true)
+                        )
+                        Row(modifier = Modifier.fillMaxSize()) {
+                            listOf(
+                                AppContentMode.OFFLINE to Icons.Rounded.LibraryMusic,
+                                AppContentMode.ONLINE to Icons.Rounded.Public
+                            ).forEach { (mode, icon) ->
+                                val selected = state.onlineState.contentMode == mode
+                                val modeInteraction = remember(mode) { MutableInteractionSource() }
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .fillMaxHeight()
+                                        .springPressScale(modeInteraction, 0.94f)
+                                        .clip(CircleShape)
+                                        .clickable(
+                                            interactionSource = modeInteraction,
+                                            indication = ripple(),
+                                            onClick = {
+                                                haptics.tick()
+                                                viewModel.setContentMode(mode)
+                                            }
+                                        )
+                                        .testTag("${mode.name.lowercase()}_mode_tab")
+                                ) {
+                                    Icon(
+                                        imageVector = icon,
+                                        contentDescription = null,
+                                        tint = if (selected) colors.textStrong else colors.textMuted,
+                                        modifier = Modifier.size(13.dp)
+                                    )
+                                    Text(
+                                        text = mode.label(s.isFa),
+                                        fontSize = 11.sp,
+                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                        color = if (selected) colors.textStrong else colors.textMuted,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
                         }
                     }
 
@@ -675,21 +790,25 @@ fun ToMusicApp(
                     IconButton(
                         onClick = {
                             haptics.tap()
-                            isControlsExpanded = !isControlsExpanded
+                            if (isOfflineMode) {
+                                isControlsExpanded = !isControlsExpanded
+                            } else {
+                                viewModel.openSettingsModal()
+                            }
                         },
                         interactionSource = controlsInteraction,
                         modifier = Modifier
-                            .size(42.dp)
+                            .size(40.dp)
                             .springPressScale(controlsInteraction, 0.90f)
                             .liquidGlass(
                                 shape = CircleShape,
                                 elevated = true,
-                                selected = isControlsExpanded || hasFilterOrSearch
+                                selected = isOfflineMode && (isControlsExpanded || hasFilterOrSearch)
                             )
                             .testTag("library_controls_toggle")
                     ) {
                         AnimatedContent(
-                            targetState = isControlsExpanded,
+                            targetState = isOfflineMode && isControlsExpanded,
                             transitionSpec = {
                                 (fadeIn(tween(150)) + scaleIn(initialScale = 0.8f)) togetherWith
                                     (fadeOut(tween(110)) + scaleOut(targetScale = 0.8f))
@@ -699,8 +818,8 @@ fun ToMusicApp(
                             Icon(
                                 imageVector = if (expanded) Icons.Rounded.Close else Icons.Rounded.Tune,
                                 contentDescription = s.libraryControlsDesc,
-                                tint = if (expanded || hasFilterOrSearch) colors.textStrong else colors.textSecondary,
-                                modifier = Modifier.size(20.dp)
+                                tint = if (isOfflineMode && (expanded || hasFilterOrSearch)) colors.textStrong else colors.textSecondary,
+                                modifier = Modifier.size(19.dp)
                             )
                         }
                     }
@@ -757,59 +876,95 @@ fun ToMusicApp(
                                 .navigationBarsPadding(),
                             horizontalArrangement = Arrangement.spacedBy(18.dp)
                         ) {
-                            TrackListPanel(
-                                allTracks = state.allTracks,
-                                tracks = state.filteredTracks,
-                                albumGroups = state.albumGroups,
-                                artistGroups = state.artistGroups,
-                                activeTrackId = state.activeTrack?.id,
-                                isPlaying = state.isPlaying,
-                                libraryTab = state.libraryTab,
-                                selectedAlbum = state.selectedAlbum,
-                                selectedArtist = state.selectedArtist,
-                                searchQuery = state.searchQuery,
-                                isSearchOpen = isControlsExpanded,
-                                isControlsExpanded = isControlsExpanded,
-                                sortMode = state.sortMode,
-                                favoriteCount = state.favoriteCount,
-                                recentCount = state.recentCount,
-                                isSelectionMode = state.isSelectionMode,
-                                selectedIds = state.selectedIds,
-                                jumpSignal = state.jumpSignal,
-                                isImporting = state.isImporting,
-                                hasAudioPermission = state.hasAudioPermission,
-                                showDesktopJumpButton = true,
-                                listBottomPadding = 76.dp,
-                                onLibraryTabChange = viewModel::setLibraryTab,
-                                onSelectAlbum = viewModel::selectAlbum,
-                                onSelectArtist = viewModel::selectArtist,
-                                onPlayCollection = viewModel::playCollection,
-                                onSearchChange = viewModel::setSearchQuery,
-                                onSortChange = viewModel::setSortMode,
-                                onOpenSettings = viewModel::openSettingsModal,
-                                onToggleFavorite = viewModel::toggleFavorite,
-                                onSelectTrack = { viewModel.loadAndPlayTrack(it, true) },
-                                onEnterSelectionWithTrack = viewModel::enterSelectionWithTrack,
-                                onExitSelectionMode = viewModel::exitSelectionMode,
-                                onToggleTrackSelection = viewModel::toggleTrackSelection,
-                                onSelectAllFiltered = viewModel::selectAllFiltered,
-                                onClearSelection = viewModel::clearSelection,
-                                onBulkDelete = viewModel::bulkDelete,
-                                onBulkQueue = viewModel::bulkQueue,
-                                onPlayNextInQueue = viewModel::playNextInQueue,
-                                onAddTrackToQueue = viewModel::addTrackToQueue,
-                                onShowNotice = viewModel::showNotice,
-                                onOpenTrackLyrics = { viewModel.openLyricsModal(it) },
-                                onOpenTrackRingtone = { viewModel.openRingtoneModal(it) },
-                                onOpenTrackEdit = { viewModel.openEditModal(it) },
-                                onJumpToActive = viewModel::jumpToActive,
-                                onRequestAudioPermission = requestAudioAccess,
-                                onTriggerAddFiles = openAudioPicker,
-                                onLoadStarterTracks = viewModel::loadStarterTracks,
+                            HorizontalPager(
+                                state = contentPagerState,
+                                userScrollEnabled = !state.isSelectionMode,
                                 modifier = Modifier
                                     .weight(1.15f)
                                     .fillMaxHeight()
-                            )
+                            ) { page ->
+                                val pageOffset = ((contentPagerState.currentPage - page) + contentPagerState.currentPageOffsetFraction)
+                                    .coerceIn(-1f, 1f)
+                                val pageModifier = Modifier
+                                    .fillMaxSize()
+                                    .graphicsLayer {
+                                        val absOff = kotlin.math.abs(pageOffset)
+                                        val scale = lerp(1f, 0.94f, absOff)
+                                        scaleX = scale
+                                        scaleY = scale
+                                        alpha = lerp(1f, 0.45f, absOff)
+                                    }
+                                if (page == 0) {
+                                    TrackListPanel(
+                                        allTracks = state.allTracks,
+                                        tracks = state.filteredTracks,
+                                        albumGroups = state.albumGroups,
+                                        artistGroups = state.artistGroups,
+                                        activeTrackId = state.activeTrack?.id,
+                                        isPlaying = state.isPlaying,
+                                        libraryTab = state.libraryTab,
+                                        selectedAlbum = state.selectedAlbum,
+                                        selectedArtist = state.selectedArtist,
+                                        searchQuery = state.searchQuery,
+                                        isSearchOpen = isControlsExpanded,
+                                        isControlsExpanded = isControlsExpanded,
+                                        sortMode = state.sortMode,
+                                        favoriteCount = state.favoriteCount,
+                                        recentCount = state.recentCount,
+                                        isSelectionMode = state.isSelectionMode,
+                                        selectedIds = state.selectedIds,
+                                        jumpSignal = state.jumpSignal,
+                                        isImporting = state.isImporting,
+                                        hasAudioPermission = state.hasAudioPermission,
+                                        showDesktopJumpButton = true,
+                                        listBottomPadding = 76.dp,
+                                        onLibraryTabChange = viewModel::setLibraryTab,
+                                        onSelectAlbum = viewModel::selectAlbum,
+                                        onSelectArtist = viewModel::selectArtist,
+                                        onPlayCollection = viewModel::playCollection,
+                                        onSearchChange = viewModel::setSearchQuery,
+                                        onSortChange = viewModel::setSortMode,
+                                        onOpenSettings = viewModel::openSettingsModal,
+                                        onToggleFavorite = viewModel::toggleFavorite,
+                                        onSelectTrack = { viewModel.loadAndPlayTrack(it, true) },
+                                        onEnterSelectionWithTrack = viewModel::enterSelectionWithTrack,
+                                        onExitSelectionMode = viewModel::exitSelectionMode,
+                                        onToggleTrackSelection = viewModel::toggleTrackSelection,
+                                        onSelectAllFiltered = viewModel::selectAllFiltered,
+                                        onClearSelection = viewModel::clearSelection,
+                                        onBulkDelete = viewModel::bulkDelete,
+                                        onBulkQueue = viewModel::bulkQueue,
+                                        onPlayNextInQueue = viewModel::playNextInQueue,
+                                        onAddTrackToQueue = viewModel::addTrackToQueue,
+                                        onShowNotice = viewModel::showNotice,
+                                        onOpenTrackLyrics = { viewModel.openLyricsModal(it) },
+                                        onOpenTrackRingtone = { viewModel.openRingtoneModal(it) },
+                                        onOpenTrackEdit = { viewModel.openEditModal(it) },
+                                        onJumpToActive = viewModel::jumpToActive,
+                                        onRequestAudioPermission = requestAudioAccess,
+                                        onTriggerAddFiles = openAudioPicker,
+                                        onLoadStarterTracks = viewModel::loadStarterTracks,
+                                        modifier = pageModifier
+                                    )
+                                } else {
+                                    OnlineExplorePanel(
+                                        onlineState = state.onlineState,
+                                        isOnline = state.isOnline,
+                                        activeTrackId = state.activeTrack?.id,
+                                        isPlaying = state.isPlaying,
+                                        listBottomPadding = 76.dp,
+                                        onTabChange = viewModel::setOnlineTab,
+                                        onSearchQueryChange = viewModel::setOnlineSearchQuery,
+                                        onSubmitSearch = viewModel::submitOnlineSearch,
+                                        onRadioCategoryChange = viewModel::setRadioCategory,
+                                        onRefresh = viewModel::refreshOnlineContent,
+                                        onPlayOnlineTrack = viewModel::playOnlineTrack,
+                                        onDownloadOnlineTrack = viewModel::downloadOnlineTrack,
+                                        onPlayRadioStation = viewModel::playRadioStation,
+                                        modifier = pageModifier
+                                    )
+                                }
+                            }
 
                             PlayerStage(
                                 activeTrack = state.activeTrack,
@@ -825,6 +980,7 @@ fun ToMusicApp(
                                 playbackRate = state.playbackRate,
                                 fastScrubSpeed = state.fastScrubSpeed,
                                 holdScrubDirection = state.holdScrubDirection,
+                                vocalIsolationMode = state.vocalIsolationMode,
                                 upNextTracks = state.upNextTracks,
                                 manualQueueCount = state.manualQueueIds.size,
                                 neutralBackground = state.neutralBackground,
@@ -839,6 +995,7 @@ fun ToMusicApp(
                                 onToggleShuffle = viewModel::toggleShuffle,
                                 onCycleRepeat = viewModel::cycleRepeatMode,
                                 onSetSleepTimer = viewModel::setSleepTimer,
+                                onSelectVocalMode = viewModel::setVocalIsolationMode,
                                 onSelectTrack = { viewModel.loadAndPlayTrack(it, true) },
                                 onClearManualQueue = viewModel::clearManualQueue,
                                 onJumpToActiveInList = viewModel::jumpToActive,
@@ -857,106 +1014,143 @@ fun ToMusicApp(
                         // Full-Screen Edge-to-Edge Phone Layout
                         val showMiniPlayer = state.activeTrack != null && !state.isSelectionMode
                         Box(modifier = Modifier.fillMaxSize()) {
-                            TrackListPanel(
-                                allTracks = state.allTracks,
-                                tracks = state.filteredTracks,
-                                albumGroups = state.albumGroups,
-                                artistGroups = state.artistGroups,
-                                activeTrackId = state.activeTrack?.id,
-                                isPlaying = state.isPlaying,
-                                libraryTab = state.libraryTab,
-                                selectedAlbum = state.selectedAlbum,
-                                selectedArtist = state.selectedArtist,
-                                searchQuery = state.searchQuery,
-                                isSearchOpen = isControlsExpanded,
-                                isControlsExpanded = isControlsExpanded,
-                                sortMode = state.sortMode,
-                                favoriteCount = state.favoriteCount,
-                                recentCount = state.recentCount,
-                                isSelectionMode = state.isSelectionMode,
-                                selectedIds = state.selectedIds,
-                                jumpSignal = state.jumpSignal,
-                                isImporting = state.isImporting,
-                                hasAudioPermission = state.hasAudioPermission,
-                                showDesktopJumpButton = false,
-                                listBottomPadding = if (showMiniPlayer) 144.dp else 32.dp,
-                                onLibraryTabChange = viewModel::setLibraryTab,
-                                onSelectAlbum = viewModel::selectAlbum,
-                                onSelectArtist = viewModel::selectArtist,
-                                onPlayCollection = viewModel::playCollection,
-                                onSearchChange = viewModel::setSearchQuery,
-                                onSortChange = viewModel::setSortMode,
-                                onOpenSettings = viewModel::openSettingsModal,
-                                onToggleFavorite = viewModel::toggleFavorite,
-                                onSelectTrack = { viewModel.loadAndPlayTrack(it, true) },
-                                onEnterSelectionWithTrack = viewModel::enterSelectionWithTrack,
-                                onExitSelectionMode = viewModel::exitSelectionMode,
-                                onToggleTrackSelection = viewModel::toggleTrackSelection,
-                                onSelectAllFiltered = viewModel::selectAllFiltered,
-                                onClearSelection = viewModel::clearSelection,
-                                onBulkDelete = viewModel::bulkDelete,
-                                onBulkQueue = viewModel::bulkQueue,
-                                onPlayNextInQueue = viewModel::playNextInQueue,
-                                onAddTrackToQueue = viewModel::addTrackToQueue,
-                                onShowNotice = viewModel::showNotice,
-                                onOpenTrackLyrics = { viewModel.openLyricsModal(it) },
-                                onOpenTrackRingtone = { viewModel.openRingtoneModal(it) },
-                                onOpenTrackEdit = { viewModel.openEditModal(it) },
-                                onJumpToActive = viewModel::jumpToActive,
-                                onRequestAudioPermission = requestAudioAccess,
-                                onTriggerAddFiles = openAudioPicker,
-                                onLoadStarterTracks = viewModel::loadStarterTracks,
-                                modifier = Modifier
+                            HorizontalPager(
+                                state = contentPagerState,
+                                userScrollEnabled = !state.isSelectionMode,
+                                modifier = Modifier.fillMaxSize()
+                            ) { page ->
+                                val pageOffset = ((contentPagerState.currentPage - page) + contentPagerState.currentPageOffsetFraction)
+                                    .coerceIn(-1f, 1f)
+                                val pageModifier = Modifier
                                     .fillMaxSize()
-                                    .then(if (state.isSelectionMode) Modifier.navigationBarsPadding() else Modifier)
-                            )
+                                    .graphicsLayer {
+                                        val absOff = kotlin.math.abs(pageOffset)
+                                        val scale = lerp(1f, 0.94f, absOff)
+                                        scaleX = scale
+                                        scaleY = scale
+                                        alpha = lerp(1f, 0.45f, absOff)
+                                    }
+                                if (page == 0) {
+                                    TrackListPanel(
+                                        allTracks = state.allTracks,
+                                        tracks = state.filteredTracks,
+                                        albumGroups = state.albumGroups,
+                                        artistGroups = state.artistGroups,
+                                        activeTrackId = state.activeTrack?.id,
+                                        isPlaying = state.isPlaying,
+                                        libraryTab = state.libraryTab,
+                                        selectedAlbum = state.selectedAlbum,
+                                        selectedArtist = state.selectedArtist,
+                                        searchQuery = state.searchQuery,
+                                        isSearchOpen = isControlsExpanded,
+                                        isControlsExpanded = isControlsExpanded,
+                                        sortMode = state.sortMode,
+                                        favoriteCount = state.favoriteCount,
+                                        recentCount = state.recentCount,
+                                        isSelectionMode = state.isSelectionMode,
+                                        selectedIds = state.selectedIds,
+                                        jumpSignal = state.jumpSignal,
+                                        isImporting = state.isImporting,
+                                        hasAudioPermission = state.hasAudioPermission,
+                                        showDesktopJumpButton = false,
+                                        listBottomPadding = if (showMiniPlayer) 144.dp else 32.dp,
+                                        onLibraryTabChange = viewModel::setLibraryTab,
+                                        onSelectAlbum = viewModel::selectAlbum,
+                                        onSelectArtist = viewModel::selectArtist,
+                                        onPlayCollection = viewModel::playCollection,
+                                        onSearchChange = viewModel::setSearchQuery,
+                                        onSortChange = viewModel::setSortMode,
+                                        onOpenSettings = viewModel::openSettingsModal,
+                                        onToggleFavorite = viewModel::toggleFavorite,
+                                        onSelectTrack = { viewModel.loadAndPlayTrack(it, true) },
+                                        onEnterSelectionWithTrack = viewModel::enterSelectionWithTrack,
+                                        onExitSelectionMode = viewModel::exitSelectionMode,
+                                        onToggleTrackSelection = viewModel::toggleTrackSelection,
+                                        onSelectAllFiltered = viewModel::selectAllFiltered,
+                                        onClearSelection = viewModel::clearSelection,
+                                        onBulkDelete = viewModel::bulkDelete,
+                                        onBulkQueue = viewModel::bulkQueue,
+                                        onPlayNextInQueue = viewModel::playNextInQueue,
+                                        onAddTrackToQueue = viewModel::addTrackToQueue,
+                                        onShowNotice = viewModel::showNotice,
+                                        onOpenTrackLyrics = { viewModel.openLyricsModal(it) },
+                                        onOpenTrackRingtone = { viewModel.openRingtoneModal(it) },
+                                        onOpenTrackEdit = { viewModel.openEditModal(it) },
+                                        onJumpToActive = viewModel::jumpToActive,
+                                        onRequestAudioPermission = requestAudioAccess,
+                                        onTriggerAddFiles = openAudioPicker,
+                                        onLoadStarterTracks = viewModel::loadStarterTracks,
+                                        modifier = pageModifier
+                                            .then(if (state.isSelectionMode) Modifier.navigationBarsPadding() else Modifier)
+                                    )
+                                } else {
+                                    OnlineExplorePanel(
+                                        onlineState = state.onlineState,
+                                        isOnline = state.isOnline,
+                                        activeTrackId = state.activeTrack?.id,
+                                        isPlaying = state.isPlaying,
+                                        listBottomPadding = if (showMiniPlayer) 144.dp else 32.dp,
+                                        onTabChange = viewModel::setOnlineTab,
+                                        onSearchQueryChange = viewModel::setOnlineSearchQuery,
+                                        onSubmitSearch = viewModel::submitOnlineSearch,
+                                        onRadioCategoryChange = viewModel::setRadioCategory,
+                                        onRefresh = viewModel::refreshOnlineContent,
+                                        onPlayOnlineTrack = viewModel::playOnlineTrack,
+                                        onDownloadOnlineTrack = viewModel::downloadOnlineTrack,
+                                        onPlayRadioStation = viewModel::playRadioStation,
+                                        modifier = pageModifier
+                                    )
+                                }
+                            }
 
                             // Floating Now Playing Jump Pill at Bottom-Right (English/LTR) or Bottom-Left (Persian/RTL)
                             val active = state.activeTrack
                             if (active != null && !state.isSelectionMode) {
-                                val jumpInteraction = remember { MutableInteractionSource() }
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    modifier = Modifier
-                                        .align(Alignment.BottomEnd)
-                                        .navigationBarsPadding()
-                                        .padding(
-                                            bottom = if (showMiniPlayer) 88.dp else 18.dp,
-                                            start = 16.dp,
-                                            end = 16.dp
-                                        )
-                                        .graphicsLayer {
-                                            val p = expandProgress.value.coerceIn(0f, 1f)
-                                            alpha = (1f - p * 4.2f).coerceIn(0f, 1f)
-                                            translationY = p * 12.dp.toPx()
-                                        }
-                                        .heightIn(min = 40.dp)
-                                        .springPressScale(jumpInteraction, 0.94f)
-                                        .liquidGlass(shape = CircleShape, elevated = true)
-                                        .clickable(
-                                            interactionSource = jumpInteraction,
-                                            indication = ripple(),
-                                            onClick = {
-                                                haptics.tap()
-                                                viewModel.jumpToActive()
+                                if (isOfflineMode && !active.isOnlineSource) {
+                                    val jumpInteraction = remember { MutableInteractionSource() }
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        modifier = Modifier
+                                            .align(Alignment.BottomEnd)
+                                            .navigationBarsPadding()
+                                            .padding(
+                                                bottom = if (showMiniPlayer) 88.dp else 18.dp,
+                                                start = 16.dp,
+                                                end = 16.dp
+                                            )
+                                            .graphicsLayer {
+                                                val p = expandProgress.value.coerceIn(0f, 1f)
+                                                alpha = (1f - p * 4.2f).coerceIn(0f, 1f)
+                                                translationY = p * 12.dp.toPx()
                                             }
+                                            .heightIn(min = 40.dp)
+                                            .springPressScale(jumpInteraction, 0.94f)
+                                            .liquidGlass(shape = CircleShape, elevated = true)
+                                            .clickable(
+                                                interactionSource = jumpInteraction,
+                                                indication = ripple(),
+                                                onClick = {
+                                                    haptics.tap()
+                                                    viewModel.jumpToActive()
+                                                }
+                                            )
+                                            .padding(horizontal = 13.dp, vertical = 8.dp)
+                                            .testTag("mobile_jump_to_active_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.MyLocation,
+                                            contentDescription = s.jumpToActiveDesc,
+                                            tint = colors.textStrong,
+                                            modifier = Modifier.size(15.dp)
                                         )
-                                        .padding(horizontal = 13.dp, vertical = 8.dp)
-                                        .testTag("mobile_jump_to_active_button")
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.MyLocation,
-                                        contentDescription = s.jumpToActiveDesc,
-                                        tint = colors.textStrong,
-                                        modifier = Modifier.size(15.dp)
-                                    )
-                                    Text(
-                                        text = s.activeTrackPill,
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = colors.textStrong
-                                    )
+                                        Text(
+                                            text = s.activeTrackPill,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = colors.textStrong
+                                        )
+                                    }
                                 }
 
                                 MobileMiniPlayer(
@@ -1110,6 +1304,7 @@ fun ToMusicApp(
                             playbackRate = state.playbackRate,
                             fastScrubSpeed = state.fastScrubSpeed,
                             holdScrubDirection = state.holdScrubDirection,
+                            vocalIsolationMode = state.vocalIsolationMode,
                             upNextTracks = state.upNextTracks,
                             manualQueueCount = state.manualQueueIds.size,
                             neutralBackground = state.neutralBackground,
@@ -1124,6 +1319,7 @@ fun ToMusicApp(
                             onToggleShuffle = viewModel::toggleShuffle,
                             onCycleRepeat = viewModel::cycleRepeatMode,
                             onSetSleepTimer = viewModel::setSleepTimer,
+                            onSelectVocalMode = viewModel::setVocalIsolationMode,
                             onSelectTrack = { viewModel.loadAndPlayTrack(it, true) },
                             onClearManualQueue = viewModel::clearManualQueue,
                             onJumpToActiveInList = viewModel::jumpToActive,
@@ -1286,10 +1482,12 @@ fun ToMusicApp(
             preset = state.eqPreset,
             playbackRate = state.playbackRate,
             fastScrubSpeed = state.fastScrubSpeed,
+            vocalIsolationMode = state.vocalIsolationMode,
             onSelectPreset = viewModel::selectEqPreset,
             onChangeBand = viewModel::changeEqBand,
             onChangePlaybackRate = viewModel::changePlaybackRate,
             onChangeFastScrubSpeed = viewModel::setFastScrubSpeed,
+            onSelectVocalMode = viewModel::setVocalIsolationMode,
             onClose = viewModel::closeEqModal
         )
     }

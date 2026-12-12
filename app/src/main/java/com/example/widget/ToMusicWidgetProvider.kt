@@ -368,6 +368,9 @@ class ToMusicWidgetProvider : AppWidgetProvider() {
 
         private fun decodeSmallBitmap(context: Context, coverPath: String?, targetPx: Int): Bitmap? {
             if (coverPath.isNullOrBlank()) return null
+            if (coverPath.startsWith("http://") || coverPath.startsWith("https://")) {
+                return null
+            }
             return runCatching {
                 val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                 when {

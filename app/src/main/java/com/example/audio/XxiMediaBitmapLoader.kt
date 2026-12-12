@@ -67,6 +67,21 @@ class XxiMediaBitmapLoader(
         return runCatching {
             val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             when {
+                str.startsWith("http://") || str.startsWith("https://") -> {
+                    val conn = (java.net.URL(str).openConnection() as java.net.HttpURLConnection).apply {
+                        connectTimeout = 6_000
+                        readTimeout = 6_000
+                        instanceFollowRedirects = true
+                        setRequestProperty("User-Agent", "XXI-Player-Android/2.0")
+                    }
+                    val bytes = try {
+                        if (conn.responseCode !in 200..299) return null
+                        conn.inputStream.use { it.readBytes() }
+                    } finally {
+                        conn.disconnect()
+                    }
+                    decodeBytesSampled(bytes, reqPx)
+                }
                 str.startsWith("content://") || str.startsWith("file://") -> {
                     context.contentResolver.openInputStream(uri)?.use {
                         BitmapFactory.decodeStream(it, null, opts)

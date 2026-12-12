@@ -457,11 +457,12 @@ class XxiMediaNotificationProvider(
         canvas.drawRoundRect(RectF(0.9f, 0.9f, wf - 0.9f, hf - 0.9f), r, r, rimPaint)
 
         // Timestamps
-        val elapsedStr = formatMs(positionMs)
-        val remainingStr = if (durationMs > 0L) {
+        val isLive = durationMs <= 0L
+        val elapsedStr = if (isLive) "LIVE" else formatMs(positionMs)
+        val remainingStr = if (!isLive) {
             "-${formatMs((durationMs - positionMs).coerceAtLeast(0L))}"
         } else {
-            "0:00"
+            "∞"
         }
 
         val isBrightAccent = isBrightColor(accentColor)
@@ -584,6 +585,27 @@ class XxiMediaNotificationProvider(
         return runCatching {
             val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             when {
+                coverPath.startsWith("http://") || coverPath.startsWith("https://") -> {
+                    val conn = (java.net.URL(coverPath).openConnection() as java.net.HttpURLConnection).apply {
+                        connectTimeout = 5_000
+                        readTimeout = 5_000
+                        instanceFollowRedirects = true
+                        setRequestProperty("User-Agent", "XXI-Player-Android/2.0")
+                    }
+                    val bytes = try {
+                        if (conn.responseCode !in 200..299) return null
+                        conn.inputStream.use { it.readBytes() }
+                    } finally {
+                        conn.disconnect()
+                    }
+                    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+                    val sample = calculateInSampleSize(opts.outWidth, opts.outHeight, targetPx)
+                    val decOpts = BitmapFactory.Options().apply {
+                        inSampleSize = sample
+                        inPreferredConfig = Bitmap.Config.RGB_565
+                    }
+                    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decOpts)
+                }
                 coverPath.startsWith("content://") || coverPath.startsWith("file://") -> {
                     val uri = Uri.parse(coverPath)
                     context.contentResolver.openInputStream(uri)?.use {

@@ -19,6 +19,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.MusicOff
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -48,6 +52,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.model.EQ_BANDS
 import com.example.data.model.EqPreset
+import com.example.data.model.VocalIsolationMode
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.LocalAppColors
 import com.example.ui.theme.LocalStrings
@@ -71,10 +76,12 @@ fun EqualizerModal(
     preset: EqPreset,
     playbackRate: Float,
     fastScrubSpeed: Float,
+    vocalIsolationMode: VocalIsolationMode = VocalIsolationMode.NORMAL,
     onSelectPreset: (EqPreset) -> Unit,
     onChangeBand: (index: Int, db: Int) -> Unit,
     onChangePlaybackRate: (Float) -> Unit,
     onChangeFastScrubSpeed: (Float) -> Unit,
+    onSelectVocalMode: (VocalIsolationMode) -> Unit = {},
     onClose: () -> Unit
 ) {
     val colors = LocalAppColors.current
@@ -137,6 +144,7 @@ fun EqualizerModal(
                                     haptics.confirm()
                                     onSelectPreset(EqPreset.FLAT)
                                     onChangePlaybackRate(1f)
+                                    onSelectVocalMode(VocalIsolationMode.NORMAL)
                                 }
                             )
                             .padding(horizontal = 12.dp, vertical = 8.dp)
@@ -180,6 +188,90 @@ fun EqualizerModal(
                 modifier = Modifier.padding(20.dp),
                 verticalArrangement = Arrangement.spacedBy(20.dp)
             ) {
+                // Real-Time Vocal & Melody Separator
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .liquidGlass(shape = RoundedCornerShape(22.dp), elevated = true)
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.GraphicEq,
+                            contentDescription = null,
+                            tint = colors.textStrong,
+                            modifier = Modifier.size(17.dp)
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = s.vocalIsolatorTitle,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = colors.textStrong
+                            )
+                            Text(
+                                text = s.vocalIsolatorDesc,
+                                fontSize = 11.sp,
+                                color = colors.textMuted
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        val modes = listOf(
+                            Triple(VocalIsolationMode.NORMAL, s.vocalNormalChip, Icons.Rounded.MusicNote),
+                            Triple(VocalIsolationMode.KARAOKE_INSTRUMENTAL, s.vocalInstrumentalChip, Icons.Rounded.MusicOff),
+                            Triple(VocalIsolationMode.VOCAL_FOCUS, s.vocalFocusChip, Icons.Rounded.Mic)
+                        )
+                        modes.forEach { (mode, label, icon) ->
+                            val selected = vocalIsolationMode == mode
+                            val interaction = remember(mode) { MutableInteractionSource() }
+                            val shape = RoundedCornerShape(15.dp)
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 54.dp)
+                                    .springPressScale(interaction, 0.94f)
+                                    .liquidGlass(shape = shape, elevated = true, selected = selected)
+                                    .clickable(
+                                        interactionSource = interaction,
+                                        indication = ripple(),
+                                        onClick = {
+                                            haptics.tap()
+                                            onSelectVocalMode(mode)
+                                        }
+                                    )
+                                    .padding(horizontal = 6.dp, vertical = 8.dp)
+                                    .testTag("vocal_mode_${mode.name.lowercase()}")
+                            ) {
+                                Icon(
+                                    imageVector = icon,
+                                    contentDescription = null,
+                                    tint = if (selected) colors.textStrong else colors.textMuted,
+                                    modifier = Modifier.size(17.dp)
+                                )
+                                Text(
+                                    text = label,
+                                    fontSize = 11.sp,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                    color = if (selected) colors.textStrong else colors.textSecondary,
+                                    textAlign = TextAlign.Center,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+                }
+
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
                         text = s.eqPresetsTitle,

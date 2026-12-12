@@ -15,6 +15,7 @@ import com.example.data.model.AppThemeMode
 import com.example.data.model.EqPreset
 import com.example.data.model.NotificationStyle
 import com.example.data.model.RepeatMode
+import com.example.data.model.VocalIsolationMode
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -28,7 +29,8 @@ data class EqSettingsState(
     val gainsDb: List<Int> = listOf(0, 0, 0, 0, 0),
     val playbackRate: Float = 1f,
     val volume: Float = 0.85f,
-    val fastScrubSpeed: Float = 2.0f
+    val fastScrubSpeed: Float = 2.0f,
+    val vocalIsolationMode: VocalIsolationMode = VocalIsolationMode.NORMAL
 )
 
 data class AppearanceSettingsState(
@@ -56,6 +58,7 @@ class PlayerPreferences(private val context: Context) {
         val PLAYBACK_RATE = floatPreferencesKey("playback_rate")
         val VOLUME = floatPreferencesKey("volume")
         val FAST_SCRUB_SPEED = floatPreferencesKey("fast_scrub_speed")
+        val VOCAL_ISOLATION_MODE = stringPreferencesKey("vocal_isolation_mode")
         val THEME_MODE = stringPreferencesKey("theme_mode")
         val APP_LANGUAGE = stringPreferencesKey("app_language")
         val TOUCH_FEEDBACK = booleanPreferencesKey("touch_feedback_enabled")
@@ -83,12 +86,16 @@ class PlayerPreferences(private val context: Context) {
         val vol = prefs[Keys.VOLUME] ?: 0.85f
         val rawScrubSpeed = prefs[Keys.FAST_SCRUB_SPEED] ?: 2.0f
         val scrubSpeed = if (kotlin.math.abs(rawScrubSpeed - 1.5f) < 0.1f) 1.5f else 2.0f
+        val vocalName = prefs[Keys.VOCAL_ISOLATION_MODE]
+        val vocalMode = VocalIsolationMode.entries.firstOrNull { it.name == vocalName }
+            ?: VocalIsolationMode.NORMAL
         EqSettingsState(
             preset = preset,
             gainsDb = gains,
             playbackRate = rate.coerceIn(0.75f, 1.5f),
             volume = vol.coerceIn(0f, 1f),
-            fastScrubSpeed = scrubSpeed
+            fastScrubSpeed = scrubSpeed,
+            vocalIsolationMode = vocalMode
         )
     }
 
@@ -202,6 +209,12 @@ class PlayerPreferences(private val context: Context) {
         val normalized = if (kotlin.math.abs(speed - 1.5f) < 0.1f) 1.5f else 2.0f
         context.dataStore.edit { prefs ->
             prefs[Keys.FAST_SCRUB_SPEED] = normalized
+        }
+    }
+
+    suspend fun saveVocalIsolationMode(mode: VocalIsolationMode) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.VOCAL_ISOLATION_MODE] = mode.name
         }
     }
 

@@ -54,10 +54,10 @@ object FailedCoverRegistry {
 
 fun resolveCoverModel(coverFilePath: String?): Any? {
     if (coverFilePath.isNullOrBlank() || FailedCoverRegistry.isFailed(coverFilePath)) return null
-    return if (coverFilePath.startsWith("content://") || coverFilePath.startsWith("file://")) {
-        Uri.parse(coverFilePath)
-    } else {
-        File(coverFilePath)
+    return when {
+        coverFilePath.startsWith("http://") || coverFilePath.startsWith("https://") -> coverFilePath
+        coverFilePath.startsWith("content://") || coverFilePath.startsWith("file://") -> Uri.parse(coverFilePath)
+        else -> File(coverFilePath)
     }
 }
 
