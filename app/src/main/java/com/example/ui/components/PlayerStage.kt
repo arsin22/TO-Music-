@@ -75,9 +75,6 @@ import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
-import androidx.compose.material.icons.rounded.Mic
-import androidx.compose.material.icons.rounded.MusicNote
-import androidx.compose.material.icons.rounded.MusicOff
 import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Remove
@@ -163,7 +160,6 @@ import com.example.data.model.EqPreset
 import com.example.data.model.RepeatMode
 import com.example.data.model.SyncedLyricLine
 import com.example.data.model.TrackEntity
-import com.example.data.model.VocalIsolationMode
 import com.example.data.model.formatDuration
 import com.example.data.repository.LyricsRepository
 import com.example.ui.PlaybackProgress
@@ -197,7 +193,6 @@ fun PlayerStage(
     playbackRate: Float,
     fastScrubSpeed: Float = 2.0f,
     holdScrubDirection: Int = 0,
-    vocalIsolationMode: VocalIsolationMode = VocalIsolationMode.NORMAL,
     upNextTracks: List<TrackEntity>,
     manualQueueCount: Int,
     neutralBackground: Boolean = false,
@@ -212,7 +207,6 @@ fun PlayerStage(
     onToggleShuffle: () -> Unit,
     onCycleRepeat: () -> Unit,
     onSetSleepTimer: (Int?) -> Unit,
-    onSelectVocalMode: (VocalIsolationMode) -> Unit = {},
     onSelectTrack: (TrackEntity) -> Unit,
     onClearManualQueue: () -> Unit,
     onJumpToActiveInList: () -> Unit,
@@ -950,13 +944,12 @@ fun PlayerStage(
 
         Spacer(modifier = Modifier.height(10.dp))
 
-        // Cover-Adaptive Liquid Glass Capsule SeekBar (or LIVE stream bar for Live Radio)
+        // Cover-Adaptive Liquid Glass Capsule SeekBar
         SeekBarSection(
             fallbackDurationSec = activeTrack.durationSec,
             coverFilePath = activeTrack.coverFilePath,
             progressFlow = progressFlow,
             isPlaying = isPlaying,
-            isLiveRadio = activeTrack.isLiveRadio,
             onSeek = onSeek
         )
 
@@ -1366,82 +1359,9 @@ fun PlayerStage(
                                     scaleY = favScale
                                 }
                         )
-                    }
-                }
-
-                // Real-Time Vocal & Melody Separator Quick Pill Bar (Normal | No Vocals | Vocals Only)
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(42.dp)
-                        .liquidGlass(shape = CircleShape, elevated = true)
-                        .padding(4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    val vocalModes = listOf(
-                        Triple(VocalIsolationMode.NORMAL, s.vocalNormalChip, Icons.Rounded.MusicNote),
-                        Triple(VocalIsolationMode.KARAOKE_INSTRUMENTAL, s.vocalInstrumentalChip, Icons.Rounded.MusicOff),
-                        Triple(VocalIsolationMode.VOCAL_FOCUS, s.vocalFocusChip, Icons.Rounded.Mic)
-                    )
-                    vocalModes.forEach { (mode, label, icon) ->
-                        val selected = vocalIsolationMode == mode
-                        val modeInteraction = remember(mode) { MutableInteractionSource() }
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally),
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxHeight()
-                                .springPressScale(modeInteraction, 0.93f)
-                                .then(
-                                    if (selected) {
-                                        Modifier.liquidGlass(
-                                            shape = CircleShape,
-                                            selected = true,
-                                            highlightTint = hardwareAccent
-                                        )
-                                    } else {
-                                        Modifier.clip(CircleShape)
-                                    }
-                                )
-                                .clickable(
-                                    interactionSource = modeInteraction,
-                                    indication = ripple(),
-                                    onClick = {
-                                        haptics.tick()
-                                        onSelectVocalMode(mode)
-                                    }
-                                )
-                                .padding(horizontal = 6.dp)
-                                .testTag("player_vocal_mode_${mode.name.lowercase()}")
-                        ) {
-                            Icon(
-                                imageVector = icon,
-                                contentDescription = null,
-                                tint = if (selected) {
-                                    if (hardwareAccent != null) Color.White else colors.textStrong
-                                } else {
-                                    colors.textMuted
-                                },
-                                modifier = Modifier.size(14.dp)
-                            )
-                            Text(
-                                text = label,
-                                fontSize = 10.sp,
-                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                                color = if (selected) {
-                                    if (hardwareAccent != null) Color.White else colors.textStrong
-                                } else {
-                                    colors.textMuted
-                                },
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
                 }
             }
+        }
         }
 
         Spacer(modifier = Modifier.height(10.dp))
@@ -2275,11 +2195,9 @@ private fun SeekBarSection(
     coverFilePath: String?,
     progressFlow: StateFlow<PlaybackProgress>,
     isPlaying: Boolean,
-    isLiveRadio: Boolean = false,
     onSeek: (Double) -> Unit
 ) {
     val colors = LocalAppColors.current
-    val s = LocalStrings.current
     val haptics = LocalAppHaptics.current
     val reduceMotion = LocalReduceMotion.current
     val progress by progressFlow.collectAsStateWithLifecycle()
@@ -2299,11 +2217,7 @@ private fun SeekBarSection(
     }
     val displayedTimeSec = if (isDragging) dragValueSec.toDouble() else currentTimeSec
     val remainingSec = (effectiveDuration - displayedTimeSec).coerceAtLeast(0.0)
-    val fraction = if (isLiveRadio) {
-        if (isPlaying) 1f else 0.16f
-    } else {
-        (sliderValue / maxSec).coerceIn(0f, 1f)
-    }
+    val fraction = (sliderValue / maxSec).coerceIn(0f, 1f)
 
     val coverPalette = rememberCoverSeekBarPalette(
         coverFilePath = coverFilePath,
@@ -2329,12 +2243,8 @@ private fun SeekBarSection(
     } else null
 
     val textMeasurer = rememberTextMeasurer()
-    val elapsedLabel = if (isLiveRadio) s.liveBadge else formatDuration(displayedTimeSec)
-    val rightLabel = when {
-        isLiveRadio -> "∞  LIVE"
-        showRemaining -> "-${formatDuration(remainingSec)}"
-        else -> formatDuration(effectiveDuration)
-    }
+    val elapsedLabel = formatDuration(displayedTimeSec)
+    val rightLabel = if (showRemaining) "-${formatDuration(remainingSec)}" else formatDuration(effectiveDuration)
 
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
         BoxWithConstraints(
@@ -2360,19 +2270,14 @@ private fun SeekBarSection(
                         spotColor = Color.Black.copy(alpha = 0.36f)
                     )
                     .clip(capsuleShape)
-                    .then(
-                        if (isLiveRadio) {
-                            Modifier
-                        } else {
-                            Modifier
-                                .semantics {
-                                    progressBarRangeInfo = ProgressBarRangeInfo(sliderValue, 0f..maxSec)
-                                    setProgress { targetValue ->
-                                        onSeek(targetValue.coerceIn(0f, maxSec).toDouble())
-                                        true
-                                    }
-                                }
-                                .pointerInput(maxSec, showRemaining) {
+                    .semantics {
+                        progressBarRangeInfo = ProgressBarRangeInfo(sliderValue, 0f..maxSec)
+                        setProgress { targetValue ->
+                            onSeek(targetValue.coerceIn(0f, maxSec).toDouble())
+                            true
+                        }
+                    }
+                    .pointerInput(maxSec, showRemaining) {
                         val rightToggleZonePx = 50.dp.toPx()
                         fun xToFraction(x: Float, w: Float, h: Float): Float {
                             val span = (w - h).coerceAtLeast(1f)
@@ -2432,9 +2337,7 @@ private fun SeekBarSection(
                                 }
                             }
                         }
-                            }
-                        }
-                    )
+                    }
                     .testTag("player_seek_slider")
             ) {
                 val outerPath = remember { Path() }
@@ -2472,10 +2375,10 @@ private fun SeekBarSection(
                     // 0% starts as a crisp h x h circle; 100% fills smoothly edge-to-edge to w
                     val fillRightX = lerp(h, w, fraction).coerceIn(h, w)
                     val headX = (fillRightX - h * 0.36f).coerceIn(h * 0.56f, w - h * 0.36f)
-                    val barAlpha = when {
-                        isLiveRadio -> 0f
-                        isDragging -> ((fraction - 0.005f) / 0.04f).coerceIn(0.35f, 1f)
-                        else -> ((fraction - 0.015f) / 0.055f).coerceIn(0f, 1f)
+                    val barAlpha = if (isDragging) {
+                        ((fraction - 0.005f) / 0.04f).coerceIn(0.35f, 1f)
+                    } else {
+                        ((fraction - 0.015f) / 0.055f).coerceIn(0f, 1f)
                     }
 
                     clipPath(outerPath) {
@@ -3314,8 +3217,6 @@ fun MobileMiniPlayer(
             MiniProgressLine(
                 fallbackDurationSec = activeTrack.durationSec,
                 progressFlow = progressFlow,
-                isLiveRadio = activeTrack.isLiveRadio,
-                isPlaying = isPlaying,
                 accent = progressAccent,
                 inactiveColor = colors.sliderInactive
             )
@@ -3327,17 +3228,15 @@ fun MobileMiniPlayer(
 private fun MiniProgressLine(
     fallbackDurationSec: Double,
     progressFlow: StateFlow<PlaybackProgress>,
-    isLiveRadio: Boolean = false,
-    isPlaying: Boolean = false,
     accent: Color,
     inactiveColor: Color
 ) {
     val progressState by progressFlow.collectAsStateWithLifecycle()
     val effectiveDuration = if (progressState.durationSec > 0.0) progressState.durationSec else fallbackDurationSec
-    val ratio = when {
-        isLiveRadio -> if (isPlaying) 1f else 0.16f
-        effectiveDuration > 0.0 -> (progressState.currentTimeSec / effectiveDuration).toFloat().coerceIn(0f, 1f)
-        else -> 0f
+    val ratio = if (effectiveDuration > 0.0) {
+        (progressState.currentTimeSec / effectiveDuration).toFloat().coerceIn(0f, 1f)
+    } else {
+        0f
     }
 
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {

@@ -49,7 +49,6 @@ import com.example.data.local.PlayerPreferences
 import com.example.data.model.NotificationStyle
 import com.example.data.model.RepeatMode
 import com.example.data.model.TrackEntity
-import com.example.data.model.VocalIsolationMode
 import com.example.widget.ToMusicWidgetProvider
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
@@ -95,7 +94,6 @@ class PlaybackService : MediaSessionService() {
     private val eqCommand = SessionCommand(ACTION_SET_EQ, Bundle.EMPTY)
     private val syncMetaCommand = SessionCommand(ACTION_SYNC_STATE, Bundle.EMPTY)
     private val notifStyleCommand = SessionCommand(ACTION_SET_NOTIF_STYLE, Bundle.EMPTY)
-    private val vocalModeCommand = SessionCommand(ACTION_SET_VOCAL_MODE, Bundle.EMPTY)
 
     companion object {
         const val ACTION_SET_EQ = "com.example.action.SET_EQ"
@@ -103,7 +101,6 @@ class PlaybackService : MediaSessionService() {
         const val ACTION_CLOSE_PLAYER = "com.example.action.CLOSE_PLAYER"
         const val ACTION_SYNC_STATE = "com.example.action.SYNC_STATE"
         const val ACTION_SET_NOTIF_STYLE = "com.example.action.SET_NOTIF_STYLE"
-        const val ACTION_SET_VOCAL_MODE = "com.example.action.SET_VOCAL_MODE"
 
         const val ACTION_WIDGET_TOGGLE_PLAY = "com.example.action.WIDGET_TOGGLE_PLAY"
         const val ACTION_WIDGET_NEXT = "com.example.action.WIDGET_NEXT"
@@ -111,7 +108,6 @@ class PlaybackService : MediaSessionService() {
         const val ACTION_WIDGET_TOGGLE_FAVORITE = "com.example.action.WIDGET_TOGGLE_FAVORITE"
 
         const val EXTRA_EQ_GAINS = "extra_eq_gains"
-        const val EXTRA_VOCAL_MODE = "extra_vocal_mode"
         private val TARGET_BAND_FREQS_HZ = intArrayOf(60, 230, 910, 3600, 14000)
 
         @Volatile
@@ -125,15 +121,6 @@ class PlaybackService : MediaSessionService() {
 
         @Volatile
         var orderedPoolIds: List<String> = emptyList()
-
-        @Volatile
-        var onlinePoolTracks: List<TrackEntity> = emptyList()
-
-        @Volatile
-        var activeOnlineTrack: TrackEntity? = null
-
-        @Volatile
-        var vocalIsolationMode: VocalIsolationMode = VocalIsolationMode.NORMAL
 
         @Volatile
         var manualQueueIds: List<String> = emptyList()
@@ -162,7 +149,6 @@ class PlaybackService : MediaSessionService() {
             .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
             .build()
 
-        val vocalProcessor = VocalIsolationAudioProcessor()
         val spectrumProcessor = TeeAudioProcessor(SpectrumAudioSink())
         val renderersFactory = object : DefaultRenderersFactory(this) {
             override fun buildAudioSink(
@@ -173,7 +159,7 @@ class PlaybackService : MediaSessionService() {
                 return DefaultAudioSink.Builder(context)
                     .setEnableFloatOutput(enableFloatOutput)
                     .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
-                    .setAudioProcessors(arrayOf(vocalProcessor, spectrumProcessor))
+                    .setAudioProcessors(arrayOf(spectrumProcessor))
                     .build()
             }
         }
@@ -321,7 +307,6 @@ class PlaybackService : MediaSessionService() {
             notificationStyle = appearance.notificationStyle
             val prefs = prefsRepo.eqSettingsFlow.first()
             latestGainsDb = prefs.gainsDb.toIntArray()
-            vocalIsolationMode = prefs.vocalIsolationMode
             rawPlayer.volume = prefs.volume
             rawPlayer.setPlaybackSpeed(prefs.playbackRate)
             if (rawPlayer.audioSessionId != C.AUDIO_SESSION_ID_UNSET) {
@@ -369,7 +354,6 @@ class PlaybackService : MediaSessionService() {
                         .add(closeCommand)
                         .add(syncMetaCommand)
                         .add(notifStyleCommand)
-                        .add(vocalModeCommand)
                         .build()
                     val playerCommands = MediaSession.ConnectionResult.DEFAULT_PLAYER_COMMANDS
                         .buildUpon()
@@ -413,13 +397,6 @@ class PlaybackService : MediaSessionService() {
                         ACTION_SYNC_STATE -> {
                             refreshSnapshotAndUi()
                             requestCustomNotificationRefresh()
-                            return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
-                        }
-
-                        ACTION_SET_VOCAL_MODE -> {
-                            val modeName = args.getString(EXTRA_VOCAL_MODE)
-                            vocalIsolationMode = VocalIsolationMode.entries.firstOrNull { it.name == modeName }
-                                ?: VocalIsolationMode.NORMAL
                             return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
                         }
 
@@ -658,27 +635,6 @@ class PlaybackService : MediaSessionService() {
 
         serviceScope.launch {
             val currentId = player.currentMediaItem?.mediaId ?: latestSnapshot?.trackId
-            if (currentId != null && currentId.startsWith("online_") && onlinePoolTracks.isNotEmpty()) {
-                val onlinePool = onlinePoolTracks
-                val currentIdx = onlinePool.indexOfFirst { it.id == currentId }
-                val isLast = currentIdx == onlinePool.lastIndex
-                if (fromTrackEnded && isLast && repeatModeSetting == RepeatMode.OFF) {
-                    player.pause()
-                    player.seekTo(0L)
-                    refreshSnapshotAndUi(isPlayingOverride = false)
-                    return@launch
-                }
-                val nextTrack = if (shuffleEnabled && onlinePool.size > 1) {
-                    onlinePool.filter { it.id != currentId }.randomOrNull() ?: onlinePool.first()
-                } else {
-                    val nextIdx = if (currentIdx >= 0) (currentIdx + 1) % onlinePool.size else 0
-                    onlinePool[nextIdx]
-                }
-                activeOnlineTrack = nextTrack
-                playTrackInternal(nextTrack, recordStats = false)
-                return@launch
-            }
-
             val all = withContext(Dispatchers.IO) {
                 AppDatabase.getInstance(applicationContext).trackDao().getAllTracksOnce()
             }
@@ -742,16 +698,6 @@ class PlaybackService : MediaSessionService() {
 
         serviceScope.launch {
             val currentId = player.currentMediaItem?.mediaId ?: latestSnapshot?.trackId
-            if (currentId != null && currentId.startsWith("online_") && onlinePoolTracks.isNotEmpty()) {
-                val onlinePool = onlinePoolTracks
-                val currentIdx = onlinePool.indexOfFirst { it.id == currentId }
-                val prevIdx = if (currentIdx > 0) currentIdx - 1 else onlinePool.lastIndex
-                val prevTrack = onlinePool[prevIdx]
-                activeOnlineTrack = prevTrack
-                playTrackInternal(prevTrack, recordStats = false)
-                return@launch
-            }
-
             val all = withContext(Dispatchers.IO) {
                 AppDatabase.getInstance(applicationContext).trackDao().getAllTracksOnce()
             }
@@ -792,10 +738,7 @@ class PlaybackService : MediaSessionService() {
         }
         val artworkUri = track.coverFilePath?.let { path ->
             when {
-                path.startsWith("content://") ||
-                    path.startsWith("file://") ||
-                    path.startsWith("http://") ||
-                    path.startsWith("https://") -> Uri.parse(path)
+                path.startsWith("content://") || path.startsWith("file://") -> Uri.parse(path)
                 else -> File(path).takeIf { it.exists() }?.let { Uri.fromFile(it) }
             }
         }
@@ -827,7 +770,7 @@ class PlaybackService : MediaSessionService() {
         mediaSession?.let { onUpdateNotification(it, true) }
         persistCurrentCheckpoint(trackIdOverride = track.id, posMsOverride = safeStartMs)
 
-        if (recordStats && !track.id.startsWith("online_")) {
+        if (recordStats) {
             withContext(Dispatchers.IO) {
                 AppDatabase.getInstance(applicationContext).trackDao()
                     .updatePlayStats(track.id, System.currentTimeMillis(), track.playCount + 1)
@@ -899,7 +842,6 @@ class PlaybackService : MediaSessionService() {
             ?: player?.currentMediaItem?.mediaId?.takeIf { it.isNotBlank() }
             ?: latestSnapshot?.trackId
             ?: return
-        if (trackId.startsWith("online_")) return
         val rawPosMs = posMsOverride ?: player?.currentPosition ?: 0L
         val safePosMs = rawPosMs.coerceAtLeast(0L)
         persistScope.launch {
@@ -908,12 +850,7 @@ class PlaybackService : MediaSessionService() {
     }
 
     private fun resolvePlayableUri(audioFilePath: String): Uri? {
-        return if (
-            audioFilePath.startsWith("content://") ||
-            audioFilePath.startsWith("file://") ||
-            audioFilePath.startsWith("http://") ||
-            audioFilePath.startsWith("https://")
-        ) {
+        return if (audioFilePath.startsWith("content://") || audioFilePath.startsWith("file://")) {
             Uri.parse(audioFilePath)
         } else {
             val f = File(audioFilePath)
@@ -921,26 +858,7 @@ class PlaybackService : MediaSessionService() {
         }
     }
 
-    private suspend fun resolveTrackByIdOrMetadata(id: String, mediaItem: MediaItem?): TrackEntity? {
-        if (id.startsWith("online_")) {
-            activeOnlineTrack?.takeIf { it.id == id }?.let { return it }
-            onlinePoolTracks.firstOrNull { it.id == id }?.let { return it }
-            val meta = mediaItem?.mediaMetadata ?: return null
-            return TrackEntity(
-                id = id,
-                title = meta.title?.toString()?.takeIf { it.isNotBlank() } ?: getString(R.string.brand_wordmark),
-                artist = meta.artist?.toString()?.takeIf { it.isNotBlank() } ?: getString(R.string.now_playing),
-                album = meta.albumTitle?.toString().orEmpty(),
-                durationSec = 0.0,
-                fileName = "stream.mp3",
-                mimeType = "audio/mpeg",
-                sizeBytes = 0L,
-                addedAt = System.currentTimeMillis(),
-                audioFilePath = mediaItem.localConfiguration?.uri?.toString().orEmpty(),
-                coverFilePath = meta.artworkUri?.toString(),
-                accentHue = 218
-            )
-        }
+    private suspend fun resolveTrackByIdOrMetadata(id: String, @Suppress("UNUSED_PARAMETER") mediaItem: MediaItem?): TrackEntity? {
         return withContext(Dispatchers.IO) {
             AppDatabase.getInstance(applicationContext).trackDao().getTrackById(id)
         }
@@ -948,7 +866,6 @@ class PlaybackService : MediaSessionService() {
 
     private fun toggleCurrentFavoriteFromService() {
         val activeId = exoPlayer?.currentMediaItem?.mediaId ?: latestSnapshot?.trackId ?: return
-        if (activeId.startsWith("online_")) return
         serviceScope.launch {
             val dao = AppDatabase.getInstance(applicationContext).trackDao()
             val track = withContext(Dispatchers.IO) { dao.getTrackById(activeId) } ?: return@launch

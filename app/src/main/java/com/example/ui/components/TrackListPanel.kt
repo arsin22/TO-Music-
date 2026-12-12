@@ -22,7 +22,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -68,13 +67,10 @@ import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.GraphicEq
-import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.LibraryMusic
-import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.MusicNote
-import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -153,6 +149,233 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import kotlin.math.roundToInt
 
+@Composable
+fun LibraryControlsDrawer(
+    visible: Boolean,
+    libraryTab: LibraryTab,
+    selectedAlbum: String?,
+    selectedArtist: String?,
+    searchQuery: String,
+    sortMode: SortMode,
+    totalTrackCount: Int,
+    onSearchChange: (String) -> Unit,
+    onSortChange: (SortMode) -> Unit,
+    onOpenSettings: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val colors = LocalAppColors.current
+    val s = LocalStrings.current
+    val haptics = LocalAppHaptics.current
+    val reduceMotion = LocalReduceMotion.current
+    var showSortMenu by remember { mutableStateOf(false) }
+
+    val isAlbumsOverview = libraryTab == LibraryTab.ALBUMS && selectedAlbum == null
+    val isArtistsOverview = libraryTab == LibraryTab.ARTISTS && selectedArtist == null
+    val isOverviewMode = isAlbumsOverview || isArtistsOverview
+
+    val searchPlaceholder = when {
+        isAlbumsOverview -> s.searchAlbumsPlaceholder
+        isArtistsOverview -> s.searchArtistsPlaceholder
+        else -> s.searchTracksPlaceholder
+    }
+
+    AnimatedVisibility(
+        visible = visible,
+        enter = expandVertically(
+            animationSpec = if (reduceMotion) tween(160) else spring(
+                dampingRatio = 0.86f,
+                stiffness = 390f
+            )
+        ) + fadeIn(tween(170)),
+        exit = shrinkVertically(
+            animationSpec = if (reduceMotion) tween(130) else spring(
+                dampingRatio = 0.90f,
+                stiffness = 420f
+            )
+        ) + fadeOut(tween(120)),
+        modifier = modifier
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 14.dp, end = 14.dp, top = 4.dp, bottom = 10.dp)
+                    .liquidGlass(shape = RoundedCornerShape(22.dp), elevated = true)
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                // Compact Search Bar + Settings Button inside expandable drawer
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedTextField(
+                        value = searchQuery,
+                        onValueChange = onSearchChange,
+                        placeholder = {
+                            Text(
+                                text = searchPlaceholder,
+                                fontSize = 12.sp,
+                                color = colors.textSubtle,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Rounded.Search,
+                                contentDescription = null,
+                                tint = colors.textMuted,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        },
+                        trailingIcon = {
+                            if (searchQuery.isNotEmpty()) {
+                                IconButton(
+                                    onClick = { onSearchChange("") },
+                                    modifier = Modifier.size(36.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Close,
+                                        contentDescription = s.clearSearchDesc,
+                                        tint = colors.textMuted,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            }
+                        },
+                        singleLine = true,
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = colors.accentIndigo.copy(alpha = 0.65f),
+                            unfocusedBorderColor = colors.glassBorder,
+                            focusedContainerColor = colors.glassInput,
+                            unfocusedContainerColor = colors.glassInput,
+                            focusedTextColor = colors.textPrimary,
+                            unfocusedTextColor = colors.textPrimary
+                        ),
+                        shape = RoundedCornerShape(16.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("library_search_input")
+                    )
+
+                    val settingsInteraction = remember { MutableInteractionSource() }
+                    IconButton(
+                        onClick = {
+                            haptics.tap()
+                            onOpenSettings()
+                        },
+                        interactionSource = settingsInteraction,
+                        modifier = Modifier
+                            .size(48.dp)
+                            .springPressScale(settingsInteraction, 0.90f)
+                            .liquidGlass(shape = CircleShape, elevated = true)
+                            .testTag("header_settings_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Settings,
+                            contentDescription = s.settingsDesc,
+                            tint = colors.textStrong,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+
+                // Sub-row: Track count + Sort pill
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = s.tracksCount(totalTrackCount),
+                        fontFamily = JetBrainsMonoFontFamily,
+                        fontSize = 12.sp,
+                        color = colors.textMuted
+                    )
+
+                    if (!isOverviewMode && libraryTab != LibraryTab.RECENT && totalTrackCount > 0) {
+                        Box {
+                            val sortInteraction = remember { MutableInteractionSource() }
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                modifier = Modifier
+                                    .heightIn(min = 34.dp)
+                                    .springPressScale(sortInteraction, 0.94f)
+                                    .liquidGlass(shape = CircleShape, elevated = true)
+                                    .clickable(
+                                        interactionSource = sortInteraction,
+                                        indication = ripple(),
+                                        onClick = {
+                                            haptics.tap()
+                                            showSortMenu = true
+                                        }
+                                    )
+                                    .padding(horizontal = 12.dp)
+                                    .testTag("sort_menu_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.SwapVert,
+                                    contentDescription = s.sortDesc,
+                                    tint = colors.textMuted,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Text(
+                                    text = sortMode.label(s.isFa),
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = colors.textSecondary
+                                )
+                            }
+
+                            DropdownMenu(
+                                expanded = showSortMenu,
+                                onDismissRequest = { showSortMenu = false },
+                                modifier = Modifier.background(colors.modalBackground)
+                            ) {
+                                SortMode.entries.forEach { mode ->
+                                    DropdownMenuItem(
+                                        text = {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Text(
+                                                    text = mode.label(s.isFa),
+                                                    fontSize = 12.sp,
+                                                    fontWeight = if (sortMode == mode) FontWeight.SemiBold else FontWeight.Normal,
+                                                    color = if (sortMode == mode) colors.textStrong else colors.textSecondary
+                                                )
+                                                if (sortMode == mode) {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.Check,
+                                                        contentDescription = null,
+                                                        tint = colors.textStrong,
+                                                        modifier = Modifier.size(16.dp)
+                                                    )
+                                                }
+                                            }
+                                        },
+                                        onClick = {
+                                            haptics.tick()
+                                            onSortChange(mode)
+                                            showSortMenu = false
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            HorizontalDivider(color = colors.hairlineDivider)
+        }
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun TrackListPanel(
@@ -166,25 +389,18 @@ fun TrackListPanel(
     selectedAlbum: String?,
     selectedArtist: String?,
     searchQuery: String,
-    isSearchOpen: Boolean,
-    isControlsExpanded: Boolean = true,
     sortMode: SortMode,
-    favoriteCount: Int,
-    recentCount: Int,
     isSelectionMode: Boolean,
     selectedIds: Set<String>,
     jumpSignal: Int,
     isImporting: Boolean,
     hasAudioPermission: Boolean,
-    showDesktopJumpButton: Boolean,
     listBottomPadding: androidx.compose.ui.unit.Dp = 16.dp,
     onLibraryTabChange: (LibraryTab) -> Unit,
     onSelectAlbum: (String?) -> Unit,
     onSelectArtist: (String?) -> Unit,
     onPlayCollection: (List<TrackEntity>) -> Unit,
     onSearchChange: (String) -> Unit,
-    onSortChange: (SortMode) -> Unit,
-    onOpenSettings: () -> Unit = {},
     onToggleFavorite: (String) -> Unit,
     onSelectTrack: (TrackEntity) -> Unit,
     onEnterSelectionWithTrack: (String) -> Unit,
@@ -200,7 +416,6 @@ fun TrackListPanel(
     onOpenTrackLyrics: (String) -> Unit,
     onOpenTrackRingtone: (String) -> Unit,
     onOpenTrackEdit: (String) -> Unit,
-    onJumpToActive: () -> Unit,
     onRequestAudioPermission: () -> Unit,
     onTriggerAddFiles: () -> Unit,
     onLoadStarterTracks: () -> Unit,
@@ -214,7 +429,6 @@ fun TrackListPanel(
     val listState = rememberLazyListState()
     var highlightedId by remember { mutableStateOf<String?>(null) }
     var confirmingBulkDelete by remember { mutableStateOf(false) }
-    var showSortMenu by remember { mutableStateOf(false) }
     var actionTrack by remember { mutableStateOf<TrackEntity?>(null) }
     var infoTrack by remember { mutableStateOf<TrackEntity?>(null) }
     var confirmSingleDelete by remember { mutableStateOf(false) }
@@ -228,7 +442,7 @@ fun TrackListPanel(
     }
 
     LaunchedEffect(jumpSignal) {
-        if (jumpSignal > 0 && activeTrackId != null) {
+        if (jumpSignal > 0 && activeTrackId != null && libraryTab == LibraryTab.ALL) {
             val idx = tracks.indexOfFirst { it.id == activeTrackId }
             if (idx >= 0) {
                 val firstVisible = listState.firstVisibleItemIndex
@@ -254,12 +468,6 @@ fun TrackListPanel(
     val isArtistsOverview = libraryTab == LibraryTab.ARTISTS && selectedArtist == null
     val isOverviewMode = isAlbumsOverview || isArtistsOverview
     val allFilteredSelected = tracks.isNotEmpty() && tracks.all { it.id in selectedIds }
-
-    val searchPlaceholder = when {
-        isAlbumsOverview -> s.searchAlbumsPlaceholder
-        isArtistsOverview -> s.searchArtistsPlaceholder
-        else -> s.searchTracksPlaceholder
-    }
 
     val activeAlbumGroup = remember(selectedAlbum, albumGroups, tracks) {
         selectedAlbum?.let { name ->
@@ -287,271 +495,8 @@ fun TrackListPanel(
         }
     }
 
-    val panelModifier = if (showDesktopJumpButton) {
-        modifier
-            .fillMaxSize()
-            .liquidGlass(shape = RoundedCornerShape(28.dp), elevated = true)
-    } else {
-        modifier.fillMaxSize()
-    }
-
-    val reduceMotion = LocalReduceMotion.current
-
-    Box(modifier = panelModifier) {
+    Box(modifier = modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize()) {
-            // Collapsible Liquid Glass Library Controls Drawer (Search, Settings, Filter Chips, Track Count & Sort)
-            AnimatedVisibility(
-                visible = isControlsExpanded,
-                enter = expandVertically(
-                    animationSpec = if (reduceMotion) tween(160) else spring(
-                        dampingRatio = 0.86f,
-                        stiffness = 390f
-                    )
-                ) + fadeIn(tween(170)),
-                exit = shrinkVertically(
-                    animationSpec = if (reduceMotion) tween(130) else spring(
-                        dampingRatio = 0.90f,
-                        stiffness = 420f
-                    )
-                ) + fadeOut(tween(120))
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 14.dp, end = 14.dp, top = 4.dp, bottom = 10.dp)
-                        .liquidGlass(shape = RoundedCornerShape(22.dp), elevated = true)
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    // Compact Search Bar + Settings Button inside expandable drawer
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        OutlinedTextField(
-                            value = searchQuery,
-                            onValueChange = onSearchChange,
-                            placeholder = {
-                                Text(
-                                    text = searchPlaceholder,
-                                    fontSize = 12.sp,
-                                    color = colors.textSubtle,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            },
-                            leadingIcon = {
-                                Icon(
-                                    imageVector = Icons.Rounded.Search,
-                                    contentDescription = null,
-                                    tint = colors.textMuted,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            },
-                            trailingIcon = {
-                                if (searchQuery.isNotEmpty()) {
-                                    IconButton(
-                                        onClick = { onSearchChange("") },
-                                        modifier = Modifier.size(36.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Close,
-                                            contentDescription = s.clearSearchDesc,
-                                            tint = colors.textMuted,
-                                            modifier = Modifier.size(16.dp)
-                                        )
-                                    }
-                                }
-                            },
-                            singleLine = true,
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedBorderColor = colors.accentIndigo.copy(alpha = 0.65f),
-                                unfocusedBorderColor = colors.glassBorder,
-                                focusedContainerColor = colors.glassInput,
-                                unfocusedContainerColor = colors.glassInput,
-                                focusedTextColor = colors.textPrimary,
-                                unfocusedTextColor = colors.textPrimary
-                            ),
-                            shape = RoundedCornerShape(16.dp),
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("library_search_input")
-                        )
-
-                        val settingsInteraction = remember { MutableInteractionSource() }
-                        IconButton(
-                            onClick = {
-                                haptics.tap()
-                                onOpenSettings()
-                            },
-                            interactionSource = settingsInteraction,
-                            modifier = Modifier
-                                .size(48.dp)
-                                .springPressScale(settingsInteraction, 0.90f)
-                                .liquidGlass(shape = CircleShape, elevated = true)
-                                .testTag("header_settings_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Settings,
-                                contentDescription = s.settingsDesc,
-                                tint = colors.textStrong,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                    }
-
-                    // 5 Liquid Glass Filter Chips
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        val tabs = listOf(
-                            Triple(LibraryTab.ALL, Icons.Rounded.MusicNote, totalTrackCount),
-                            Triple(LibraryTab.FAVORITES, Icons.Rounded.Favorite, favoriteCount),
-                            Triple(LibraryTab.ALBUMS, Icons.Rounded.Album, null),
-                            Triple(LibraryTab.ARTISTS, Icons.Rounded.Mic, null),
-                            Triple(LibraryTab.RECENT, Icons.Rounded.History, if (recentCount > 0) recentCount else null)
-                        )
-                        tabs.forEach { (tab, icon, count) ->
-                            val active = libraryTab == tab
-                            val tabInteraction = remember { MutableInteractionSource() }
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                modifier = Modifier
-                                    .heightIn(min = 38.dp)
-                                    .springPressScale(tabInteraction, 0.94f)
-                                    .liquidGlass(shape = CircleShape, elevated = true, selected = active)
-                                    .clickable(
-                                        interactionSource = tabInteraction,
-                                        indication = ripple(),
-                                        onClick = {
-                                            haptics.tap()
-                                            onLibraryTabChange(tab)
-                                        }
-                                    )
-                                    .padding(horizontal = 14.dp)
-                                    .testTag("library_tab_${tab.name.lowercase()}")
-                            ) {
-                                Icon(
-                                    imageVector = icon,
-                                    contentDescription = null,
-                                    tint = if (active) colors.textStrong else colors.textMuted,
-                                    modifier = Modifier.size(15.dp)
-                                )
-                                Text(
-                                    text = tab.label(s.isFa),
-                                    fontSize = 12.sp,
-                                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
-                                    color = if (active) colors.textStrong else colors.textMuted,
-                                    maxLines = 1
-                                )
-                                if (count != null) {
-                                    Text(
-                                        text = "$count",
-                                        fontFamily = JetBrainsMonoFontFamily,
-                                        fontSize = 11.sp,
-                                        color = if (active) colors.textStrong else colors.textSubtle
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    // Sub-row: Track count + Sort pill (Jump-to-Active lives at bottom corner)
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = s.tracksCount(totalTrackCount),
-                            fontFamily = JetBrainsMonoFontFamily,
-                            fontSize = 12.sp,
-                            color = colors.textMuted
-                        )
-
-                        if (!isOverviewMode && libraryTab != LibraryTab.RECENT && totalTrackCount > 0) {
-                            Box {
-                                val sortInteraction = remember { MutableInteractionSource() }
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                                    modifier = Modifier
-                                        .heightIn(min = 34.dp)
-                                        .springPressScale(sortInteraction, 0.94f)
-                                        .liquidGlass(shape = CircleShape, elevated = true)
-                                        .clickable(
-                                            interactionSource = sortInteraction,
-                                            indication = ripple(),
-                                            onClick = {
-                                                haptics.tap()
-                                                showSortMenu = true
-                                            }
-                                        )
-                                        .padding(horizontal = 12.dp)
-                                        .testTag("sort_menu_button")
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.SwapVert,
-                                        contentDescription = s.sortDesc,
-                                        tint = colors.textMuted,
-                                        modifier = Modifier.size(14.dp)
-                                    )
-                                    Text(
-                                        text = sortMode.label(s.isFa),
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.Medium,
-                                        color = colors.textSecondary
-                                    )
-                                }
-
-                                DropdownMenu(
-                                    expanded = showSortMenu,
-                                    onDismissRequest = { showSortMenu = false },
-                                    modifier = Modifier.background(colors.modalBackground)
-                                ) {
-                                    SortMode.entries.forEach { mode ->
-                                        DropdownMenuItem(
-                                            text = {
-                                                Row(
-                                                    modifier = Modifier.fillMaxWidth(),
-                                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                                    verticalAlignment = Alignment.CenterVertically
-                                                ) {
-                                                    Text(
-                                                        text = mode.label(s.isFa),
-                                                        fontSize = 12.sp,
-                                                        fontWeight = if (sortMode == mode) FontWeight.SemiBold else FontWeight.Normal,
-                                                        color = if (sortMode == mode) colors.textStrong else colors.textSecondary
-                                                    )
-                                                    if (sortMode == mode) {
-                                                        Icon(
-                                                            imageVector = Icons.Rounded.Check,
-                                                            contentDescription = null,
-                                                            tint = colors.textStrong,
-                                                            modifier = Modifier.size(16.dp)
-                                                        )
-                                                    }
-                                                }
-                                            },
-                                            onClick = {
-                                                haptics.tick()
-                                                onSortChange(mode)
-                                                showSortMenu = false
-                                            }
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
             // Always-visible critical banners (Permission prompt & Multi-select bar)
             val showPermissionBanner = !hasAudioPermission && totalTrackCount > 0
             val showSelectionBanner = isSelectionMode && !isOverviewMode
@@ -663,13 +608,10 @@ fun TrackListPanel(
                         }
                     }
                 }
-            }
-
-            if (isControlsExpanded || showPermissionBanner || showSelectionBanner) {
                 HorizontalDivider(color = colors.hairlineDivider)
             }
 
-            // Main Scrollable Body with smooth 120Hz tab transitions
+            // Main Scrollable Body for this Library Section Page
             Box(modifier = Modifier.weight(1f)) {
                 val viewModeKey = remember(libraryTab, selectedAlbum, selectedArtist, totalTrackCount == 0) {
                     Triple(libraryTab, selectedAlbum ?: selectedArtist, totalTrackCount == 0)
@@ -686,326 +628,288 @@ fun TrackListPanel(
                     val showArtists = tabKey == LibraryTab.ARTISTS && drillKey == null
                     when {
                         isEmptyLib -> {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(horizontal = 24.dp, vertical = 32.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.Center
-                        ) {
-                            Box(
-                                contentAlignment = Alignment.Center,
+                            Column(
                                 modifier = Modifier
-                                    .size(58.dp)
-                                    .clip(RoundedCornerShape(18.dp))
-                                    .background(colors.glassSurfaceElevated)
-                                    .border(1.dp, colors.glassBorder, RoundedCornerShape(18.dp))
+                                    .fillMaxSize()
+                                    .padding(horizontal = 24.dp, vertical = 32.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.Center
                             ) {
-                                Icon(
-                                    imageVector = if (!hasAudioPermission) Icons.Rounded.LibraryMusic else Icons.Rounded.MusicNote,
-                                    contentDescription = null,
-                                    tint = colors.textMuted,
-                                    modifier = Modifier.size(28.dp)
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .size(58.dp)
+                                        .clip(RoundedCornerShape(18.dp))
+                                        .background(colors.glassSurfaceElevated)
+                                        .border(1.dp, colors.glassBorder, RoundedCornerShape(18.dp))
+                                ) {
+                                    Icon(
+                                        imageVector = if (!hasAudioPermission) Icons.Rounded.LibraryMusic else Icons.Rounded.MusicNote,
+                                        contentDescription = null,
+                                        tint = colors.textMuted,
+                                        modifier = Modifier.size(28.dp)
+                                    )
+                                }
+                                Spacer(modifier = Modifier.height(16.dp))
+                                Text(
+                                    text = if (!hasAudioPermission) s.permissionTitle else s.emptyLibraryTitle,
+                                    fontSize = 16.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = colors.textStrong,
+                                    textAlign = TextAlign.Center
                                 )
-                            }
-                            Spacer(modifier = Modifier.height(16.dp))
-                            Text(
-                                text = if (!hasAudioPermission) s.permissionTitle else s.emptyLibraryTitle,
-                                fontSize = 16.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = colors.textStrong,
-                                textAlign = TextAlign.Center
-                            )
-                            Spacer(modifier = Modifier.height(6.dp))
-                            Text(
-                                text = if (!hasAudioPermission) s.permissionDesc else s.emptyLibraryDesc,
-                                fontSize = 12.sp,
-                                lineHeight = 20.sp,
-                                color = colors.textMuted,
-                                textAlign = TextAlign.Center
-                            )
-                            Spacer(modifier = Modifier.height(20.dp))
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                if (!hasAudioPermission) {
-                                    Button(
-                                        onClick = {
-                                            haptics.tap()
-                                            onRequestAudioPermission()
-                                        },
-                                        colors = ButtonDefaults.buttonColors(
-                                            containerColor = colors.primaryBtnBg,
-                                            contentColor = colors.primaryBtnFg
-                                        ),
-                                        shape = RoundedCornerShape(16.dp),
-                                        modifier = Modifier
-                                            .heightIn(min = 46.dp)
-                                            .testTag("grant_audio_permission_empty_btn")
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.LibraryMusic,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        Text(s.grantPermissionBtn, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                Spacer(modifier = Modifier.height(6.dp))
+                                Text(
+                                    text = if (!hasAudioPermission) s.permissionDesc else s.emptyLibraryDesc,
+                                    fontSize = 12.sp,
+                                    lineHeight = 20.sp,
+                                    color = colors.textMuted,
+                                    textAlign = TextAlign.Center
+                                )
+                                Spacer(modifier = Modifier.height(20.dp))
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    if (!hasAudioPermission) {
+                                        Button(
+                                            onClick = {
+                                                haptics.tap()
+                                                onRequestAudioPermission()
+                                            },
+                                            colors = ButtonDefaults.buttonColors(
+                                                containerColor = colors.primaryBtnBg,
+                                                contentColor = colors.primaryBtnFg
+                                            ),
+                                            shape = RoundedCornerShape(16.dp),
+                                            modifier = Modifier
+                                                .heightIn(min = 46.dp)
+                                                .testTag("grant_audio_permission_empty_btn")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.LibraryMusic,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text(s.grantPermissionBtn, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                        }
+                                    } else {
+                                        OutlinedButton(
+                                            onClick = onTriggerAddFiles,
+                                            enabled = !isImporting,
+                                            shape = RoundedCornerShape(14.dp),
+                                            modifier = Modifier.heightIn(min = 46.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.FolderOpen,
+                                                contentDescription = null,
+                                                tint = colors.textSecondary,
+                                                modifier = Modifier.size(17.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text(s.browseManuallyBtn, fontSize = 12.sp, color = colors.textSecondary)
+                                        }
                                     }
-                                } else {
+
                                     OutlinedButton(
-                                        onClick = onTriggerAddFiles,
+                                        onClick = onLoadStarterTracks,
                                         enabled = !isImporting,
                                         shape = RoundedCornerShape(14.dp),
                                         modifier = Modifier.heightIn(min = 46.dp)
                                     ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.FolderOpen,
-                                            contentDescription = null,
-                                            tint = colors.textSecondary,
-                                            modifier = Modifier.size(17.dp)
-                                        )
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        Text(s.browseManuallyBtn, fontSize = 12.sp, color = colors.textSecondary)
+                                        Text(s.loadStarterTracksBtn, fontSize = 12.sp, color = colors.textSecondary)
                                     }
-                                }
-
-                                OutlinedButton(
-                                    onClick = onLoadStarterTracks,
-                                    enabled = !isImporting,
-                                    shape = RoundedCornerShape(14.dp),
-                                    modifier = Modifier.heightIn(min = 46.dp)
-                                ) {
-                                    Text(s.loadStarterTracksBtn, fontSize = 12.sp, color = colors.textSecondary)
                                 }
                             }
                         }
-                    }
 
-                    showAlbums -> {
-                        if (albumGroups.isEmpty()) {
-                            EmptySearchState(
-                                message = s.noAlbumsSearch,
-                                buttonLabel = s.showAllAlbums,
-                                onAction = { onSearchChange("") }
-                            )
-                        } else {
-                            LazyVerticalGrid(
-                                columns = GridCells.Adaptive(minSize = 148.dp),
-                                contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 12.dp, bottom = listBottomPadding),
-                                verticalArrangement = Arrangement.spacedBy(10.dp),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                modifier = Modifier.fillMaxSize()
-                            ) {
-                                items(
-                                    items = albumGroups,
-                                    key = { it.name },
-                                    contentType = { "album" }
-                                ) { album ->
-                                    val hasActive = album.tracks.any { it.id == activeTrackId }
-                                    AlbumGridCard(
-                                        album = album,
-                                        hasActiveTrack = hasActive,
-                                        onClick = { onSelectAlbum(album.name) }
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    showArtists -> {
-                        if (artistGroups.isEmpty()) {
-                            EmptySearchState(
-                                message = s.noArtistsSearch,
-                                buttonLabel = s.showAllArtists,
-                                onAction = { onSearchChange("") }
-                            )
-                        } else {
-                            LazyColumn(
-                                contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 12.dp, bottom = listBottomPadding),
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
-                                modifier = Modifier.fillMaxSize()
-                            ) {
-                                items(
-                                    items = artistGroups,
-                                    key = { it.name },
-                                    contentType = { "artist" }
-                                ) { artist ->
-                                    val hasActive = artist.tracks.any { it.id == activeTrackId }
-                                    ArtistRowCard(
-                                        artist = artist,
-                                        hasActiveTrack = hasActive,
-                                        onClick = { onSelectArtist(artist.name) }
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    else -> {
-                        val hasHeader = (libraryTab == LibraryTab.ALBUMS && activeAlbumGroup != null) ||
-                            (libraryTab == LibraryTab.ARTISTS && activeArtistGroup != null)
-                        Box(modifier = Modifier.fillMaxSize()) {
-                            LazyColumn(
-                                state = listState,
-                                contentPadding = PaddingValues(
-                                    start = 10.dp,
-                                    end = if (tracks.size >= 12) 18.dp else 10.dp,
-                                    top = 6.dp,
-                                    bottom = listBottomPadding
-                                ),
-                                verticalArrangement = Arrangement.spacedBy(2.dp),
-                                modifier = Modifier.fillMaxSize()
-                            ) {
-                                if (libraryTab == LibraryTab.ALBUMS && activeAlbumGroup != null) {
-                                    item(key = "album_header", contentType = "header") {
-                                        CollectionDrillHeader(
-                                            title = activeAlbumGroup.name,
-                                            subtitle = "${activeAlbumGroup.artistSummary} · ${s.songsCount(tracks.size)}",
-                                            coverFilePath = activeAlbumGroup.coverFilePath,
-                                            accentHue = activeAlbumGroup.accentHue,
-                                            playLabel = s.playAlbum,
-                                            showPlayButton = tracks.isNotEmpty(),
-                                            backDesc = s.backToAlbums,
-                                            onBack = { onSelectAlbum(null) },
-                                            onPlayAll = { onPlayCollection(tracks) }
-                                        )
-                                    }
-                                }
-
-                                if (libraryTab == LibraryTab.ARTISTS && activeArtistGroup != null) {
-                                    item(key = "artist_header", contentType = "header") {
-                                        CollectionDrillHeader(
-                                            title = activeArtistGroup.name,
-                                            subtitle = "${s.songsCount(tracks.size)} · ${s.albumsCount(activeArtistGroup.albumCount)}",
-                                            coverFilePath = activeArtistGroup.coverFilePath,
-                                            accentHue = activeArtistGroup.accentHue,
-                                            playLabel = s.playAll,
-                                            showPlayButton = tracks.isNotEmpty(),
-                                            backDesc = s.backToArtists,
-                                            onBack = { onSelectArtist(null) },
-                                            onPlayAll = { onPlayCollection(tracks) }
-                                        )
-                                    }
-                                }
-
-                                if (tracks.isEmpty()) {
-                                    item(key = "empty_filtered", contentType = "empty") {
-                                        val msg = when {
-                                            libraryTab == LibraryTab.FAVORITES && searchQuery.isBlank() -> s.noFavoritesYet
-                                            libraryTab == LibraryTab.RECENT && searchQuery.isBlank() -> s.noRecentYet
-                                            else -> s.noTracksSearch
-                                        }
-                                        EmptySearchState(
-                                            message = msg,
-                                            buttonLabel = if (searchQuery.isNotBlank()) s.showAllTracks else s.goToAllTracks,
-                                            onAction = {
-                                                if (searchQuery.isNotBlank()) onSearchChange("")
-                                                else onLibraryTabChange(LibraryTab.ALL)
-                                            }
-                                        )
-                                    }
-                                } else {
-                                    items(
-                                        items = tracks,
-                                        key = { it.id },
-                                        contentType = { "track" }
-                                    ) { track ->
-                                        val isActive = track.id == activeTrackId
-                                        val isSelected = track.id in selectedIds
-                                        val isHighlighted = track.id == highlightedId
-
-                                        TrackRowItem(
-                                            track = track,
-                                            isActive = isActive,
-                                            isPlaying = isPlaying,
-                                            isSelectionMode = isSelectionMode,
-                                            isSelected = isSelected,
-                                            isHighlighted = isHighlighted,
-                                            onClick = {
-                                                if (isSelectionMode) {
-                                                    haptics.tick()
-                                                    onToggleTrackSelection(track.id)
-                                                } else {
-                                                    haptics.tap()
-                                                    onSelectTrack(track)
-                                                }
-                                            },
-                                            onLongClick = {
-                                                if (!isSelectionMode) {
-                                                    haptics.heavy()
-                                                    onEnterSelectionWithTrack(track.id)
-                                                }
-                                            },
-                                            onToggleFavorite = {
-                                                haptics.tick()
-                                                onToggleFavorite(track.id)
-                                            },
-                                            onOpenMore = {
-                                                haptics.tap()
-                                                actionTrack = track
-                                            },
-                                            modifier = Modifier.animateItem()
-                                        )
-                                    }
-                                }
-                            }
-
-                            if (tracks.size >= 12) {
-                                LiquidGlassFastScroller(
-                                    tracks = tracks,
-                                    listState = listState,
-                                    sortMode = sortMode,
-                                    headerOffset = if (hasHeader) 1 else 0,
-                                    bottomInset = listBottomPadding + 8.dp,
-                                    modifier = Modifier.align(Alignment.CenterEnd)
+                        showAlbums -> {
+                            if (albumGroups.isEmpty()) {
+                                EmptySearchState(
+                                    message = s.noAlbumsSearch,
+                                    buttonLabel = s.showAllAlbums,
+                                    onAction = { onSearchChange("") }
                                 )
+                            } else {
+                                LazyVerticalGrid(
+                                    columns = GridCells.Adaptive(minSize = 148.dp),
+                                    contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 12.dp, bottom = listBottomPadding),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    modifier = Modifier.fillMaxSize()
+                                ) {
+                                    items(
+                                        items = albumGroups,
+                                        key = { it.name },
+                                        contentType = { "album" }
+                                    ) { album ->
+                                        val hasActive = album.tracks.any { it.id == activeTrackId }
+                                        AlbumGridCard(
+                                            album = album,
+                                            hasActiveTrack = hasActive,
+                                            onClick = { onSelectAlbum(album.name) }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        showArtists -> {
+                            if (artistGroups.isEmpty()) {
+                                EmptySearchState(
+                                    message = s.noArtistsSearch,
+                                    buttonLabel = s.showAllArtists,
+                                    onAction = { onSearchChange("") }
+                                )
+                            } else {
+                                LazyColumn(
+                                    contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 12.dp, bottom = listBottomPadding),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.fillMaxSize()
+                                ) {
+                                    items(
+                                        items = artistGroups,
+                                        key = { it.name },
+                                        contentType = { "artist" }
+                                    ) { artist ->
+                                        val hasActive = artist.tracks.any { it.id == activeTrackId }
+                                        ArtistRowCard(
+                                            artist = artist,
+                                            hasActiveTrack = hasActive,
+                                            onClick = { onSelectArtist(artist.name) }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        else -> {
+                            val hasHeader = (libraryTab == LibraryTab.ALBUMS && activeAlbumGroup != null) ||
+                                (libraryTab == LibraryTab.ARTISTS && activeArtistGroup != null)
+                            Box(modifier = Modifier.fillMaxSize()) {
+                                LazyColumn(
+                                    state = listState,
+                                    contentPadding = PaddingValues(
+                                        start = 10.dp,
+                                        end = if (tracks.size >= 12) 18.dp else 10.dp,
+                                        top = 6.dp,
+                                        bottom = listBottomPadding
+                                    ),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                                    modifier = Modifier.fillMaxSize()
+                                ) {
+                                    if (libraryTab == LibraryTab.ALBUMS && activeAlbumGroup != null) {
+                                        item(key = "album_header", contentType = "header") {
+                                            CollectionDrillHeader(
+                                                title = activeAlbumGroup.name,
+                                                subtitle = "${activeAlbumGroup.artistSummary} · ${s.songsCount(tracks.size)}",
+                                                coverFilePath = activeAlbumGroup.coverFilePath,
+                                                accentHue = activeAlbumGroup.accentHue,
+                                                playLabel = s.playAlbum,
+                                                showPlayButton = tracks.isNotEmpty(),
+                                                backDesc = s.backToAlbums,
+                                                onBack = { onSelectAlbum(null) },
+                                                onPlayAll = { onPlayCollection(tracks) }
+                                            )
+                                        }
+                                    }
+
+                                    if (libraryTab == LibraryTab.ARTISTS && activeArtistGroup != null) {
+                                        item(key = "artist_header", contentType = "header") {
+                                            CollectionDrillHeader(
+                                                title = activeArtistGroup.name,
+                                                subtitle = "${s.songsCount(tracks.size)} · ${s.albumsCount(activeArtistGroup.albumCount)}",
+                                                coverFilePath = activeArtistGroup.coverFilePath,
+                                                accentHue = activeArtistGroup.accentHue,
+                                                playLabel = s.playAll,
+                                                showPlayButton = tracks.isNotEmpty(),
+                                                backDesc = s.backToArtists,
+                                                onBack = { onSelectArtist(null) },
+                                                onPlayAll = { onPlayCollection(tracks) }
+                                            )
+                                        }
+                                    }
+
+                                    if (tracks.isEmpty()) {
+                                        item(key = "empty_filtered", contentType = "empty") {
+                                            val msg = when {
+                                                libraryTab == LibraryTab.FAVORITES && searchQuery.isBlank() -> s.noFavoritesYet
+                                                libraryTab == LibraryTab.RECENT && searchQuery.isBlank() -> s.noRecentYet
+                                                else -> s.noTracksSearch
+                                            }
+                                            EmptySearchState(
+                                                message = msg,
+                                                buttonLabel = if (searchQuery.isNotBlank()) s.showAllTracks else s.goToAllTracks,
+                                                onAction = {
+                                                    if (searchQuery.isNotBlank()) onSearchChange("")
+                                                    else onLibraryTabChange(LibraryTab.ALL)
+                                                }
+                                            )
+                                        }
+                                    } else {
+                                        items(
+                                            items = tracks,
+                                            key = { it.id },
+                                            contentType = { "track" }
+                                        ) { track ->
+                                            val isActive = track.id == activeTrackId
+                                            val isSelected = track.id in selectedIds
+                                            val isHighlighted = track.id == highlightedId
+
+                                            TrackRowItem(
+                                                track = track,
+                                                isActive = isActive,
+                                                isPlaying = isPlaying,
+                                                isSelectionMode = isSelectionMode,
+                                                isSelected = isSelected,
+                                                isHighlighted = isHighlighted,
+                                                onClick = {
+                                                    if (isSelectionMode) {
+                                                        haptics.tick()
+                                                        onToggleTrackSelection(track.id)
+                                                    } else {
+                                                        haptics.tap()
+                                                        onSelectTrack(track)
+                                                    }
+                                                },
+                                                onLongClick = {
+                                                    if (!isSelectionMode) {
+                                                        haptics.heavy()
+                                                        onEnterSelectionWithTrack(track.id)
+                                                    }
+                                                },
+                                                onToggleFavorite = {
+                                                    haptics.tick()
+                                                    onToggleFavorite(track.id)
+                                                },
+                                                onOpenMore = {
+                                                    haptics.tap()
+                                                    actionTrack = track
+                                                },
+                                                modifier = Modifier.animateItem()
+                                            )
+                                        }
+                                    }
+                                }
+
+                                if (tracks.size >= 12) {
+                                    LiquidGlassFastScroller(
+                                        tracks = tracks,
+                                        listState = listState,
+                                        sortMode = sortMode,
+                                        headerOffset = if (hasHeader) 1 else 0,
+                                        bottomInset = listBottomPadding + 8.dp,
+                                        modifier = Modifier.align(Alignment.CenterEnd)
+                                    )
+                                }
                             }
                         }
                     }
                 }
             }
 
-                // Desktop/Tablet floating Jump-to-Active pill
-                if (showDesktopJumpButton && activeTrackId != null && !isSelectionMode) {
-                    val desktopJumpInteraction = remember { MutableInteractionSource() }
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        modifier = Modifier
-                            .align(Alignment.BottomEnd)
-                            .padding(16.dp)
-                            .heightIn(min = 42.dp)
-                            .springPressScale(desktopJumpInteraction, 0.94f)
-                            .liquidGlass(shape = CircleShape, elevated = true)
-                            .clickable(
-                                interactionSource = desktopJumpInteraction,
-                                indication = ripple(),
-                                onClick = {
-                                    haptics.tap()
-                                    onJumpToActive()
-                                }
-                            )
-                            .padding(horizontal = 14.dp, vertical = 10.dp)
-                            .testTag("desktop_jump_to_active_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.MyLocation,
-                            contentDescription = s.jumpToActiveDesc,
-                            tint = colors.textStrong,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Text(
-                            text = s.activeTrackPill,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = colors.textStrong
-                        )
-                    }
-                }
-            }
-
-            // Bulk Action Footer
+            // Multi-select Sticky Action Bar
             AnimatedVisibility(visible = isSelectionMode && selectedIds.isNotEmpty() && !isOverviewMode) {
                 Column(
                     modifier = Modifier
